@@ -1,0 +1,64 @@
+{
+  "network": "testnet",
+  "network_passphrase": "Test SDF Network ; September 2015",
+  "rpc_url": "https://soroban-testnet.stellar.org",
+  "horizon_url": "https://horizon-testnet.stellar.org",
+  "deployer": "GDIZDO2M44TPJQRXXVMGVRSPQPMM5PITY5NQYPBOMVJ4KK6662OKFGZJ",
+  "contracts": {
+    "test_usdc": {
+      "contract_id": "CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC",
+      "symbol": "TUSDC",
+      "decimals": 6,
+      "wasm_hash": "9d536f683737eb74b925f85f3971354966681495dfe84bb4fd5c3247551fc923",
+      "upload_tx": "8a31dbf20b4b1f7e7d86215792a4e00094f772854e130dadeb2b3e707b7b96f9",
+      "deploy_tx": "38838f93641a1ba5e1d628b8eaa5d217368d4be55bcc0295ffb9a10755b8a046",
+      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC"
+    },
+    "stash": {
+      "contract_id": "CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R",
+      "wasm_hash": "3a76ea9fabb7466555eb98d07d65c0365fdcc9fff1b2a050a419840b0af84bb0",
+      "upload_tx": "3aec425963200c683f153a1b4ef3a63dd31340bc8e29e19180b6d995c1d56ac6",
+      "deploy_tx": "8bf50eea112d0bcac73d296e74c079d256f39f6a45915b94c562b367eff7c7c6",
+      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R"
+    }
+  },
+  "smoke_run_stash_1": {
+    "stash_id": 1,
+    "corridor": "Nairobi Gikomba -> Kilimani (CrossWard)",
+    "final_status": "Completed",
+    "final_balances": {
+      "contract_tusdc": "0",
+      "supplier_tusdc": "1000000000",
+      "rider_tusdc": "45000001",
+      "distributor_tusdc": "14999999"
+    },
+    "participants": {
+      "supplier": "GBMEH7RJWQRAZDTLI4TMLEJGNKFQPLFZF2STFJ3XGXJRZPU67Y5DBZGY",
+      "rider": "GAFU25HTY5QV27MDNLS35WZEHEDB3ODNONAJCR37T37MDSX3YYXALVVR",
+      "distributor": "GBIBDWEBOX2SVYZ6WN3VNGG56CMUQYITUHV5LKVBMDG5YH3LGMXWX6AR",
+      "buyer1": "GA2JARJMS2PKEWD3YY6TGHKKTNKF7GFM3AA3G64IZUIFSSNPEWXRUP33",
+      "buyer2": "GDBBOCBMRLBUBMKRWHYB5RBISXHNQAVNEUTJJ5NASDJDFXVYFR5UF7FB",
+      "buyer3": "GCLYAB2KGUMF3S5KHHGCHKZROT5QZAGBZTWNJKZIPHX7KN4TPADLVIRG"
+    },
+    "transactions": {
+      "mint_buyer1": "e543e477283bb9752786078f6ea1450b37955e9e449dd2db1f9e81c3955e00d2",
+      "mint_buyer2": "043236605f28880044e13833cce5b959ff45a679602c1451c43488d06ae108f3",
+      "mint_buyer3": "6b12367ce1ffebbe77e59a6805180e4cbd907b8870f9acb278fd8c7177ee2ba5",
+      "create_stash": "0efc20376398bef180376a904d54bf2562a6274cb0b55836b1042d52d4478b3e",
+      "join_buyer1_core_60": "6f664b7a16459b897d56b541f2b64c0e21f38e43509cdc3e0d88afa6c582094d",
+      "join_buyer2_core_45": "1b6e3b7f2cf5a48aebde1e4c447b6cd2bfb337f59d8a7424487cb200c8439571",
+      "join_buyer3_outer_54_autolock": "5a5f00d286fe60500f186b7d8f8ccba21030a5dd7752f9d637ef3e1f2b7806e3",
+      "claim_savings_buyer1": "be697bc3fa2bf7f855c5f073f7f4b8092a58a43720d91d534d2fcfe9d82a54fb",
+      "claim_savings_buyer2": "f0a99ebcd79b82b61e577be172316f3cbc90e06696cc461bda5f70dc808e23a4",
+      "claim_savings_buyer3": "ee2edeb23f904bcfeccf705cabb8119d4e8c65c7b33a5c0cd3384df54a101d4d",
+      "attest_origin_handover": "509dacbca3cdbf0a827f923c04e911cf127e88e01ddc74edb5fef0beb437090c",
+      "release_origin_handover": "e1f6d6074d6296351b98c790214a3a8ef8c3d78cacec050124f05b34d28ad8c9",
+      "attest_delivery_buyer1": "45363f0496aebebba0a5925525c94fe271c3615a9d3b99a7e4e69faee588a4fd",
+      "release_delivery_buyer1": "1da92e9fa03b87f98d1e60634e96f0dcd3a25bceca32445942b0e3e6347606a8",
+      "attest_delivery_buyer2": "968cc12f131a6678b41d0b4f651aa59b37850b2b1234e6d4306f24dfaeb91680",
+      "release_delivery_buyer2": "39ebba3298d5a5b70c3ce64cadf8529c3c7ddbd098f906642f3c2a548bb0b525",
+      "attest_delivery_buyer3": "fbe738edefe71638ffd5519d73f48ac6f2fe15eb1c934d203a2c9295cfd98472",
+      "release_delivery_buyer3": "07fece0655c3eca38b7cb2324d684b61fd4330ca05d0b4b1e9f5c00fe6716fe4"
+    }
+  }
+}
