@@ -1,0 +1,20 @@
+import { defineConfig } from 'vite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export default defineConfig({
+  base: './',
+  root: __dirname,
+  server: {
+    fs: {
+      // Allow importing ../deployments/testnet.json
+      allow: [path.resolve(__dirname, '..')],
+    },
+  },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+  },
+});
