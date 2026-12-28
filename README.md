@@ -76,7 +76,7 @@ Instead of building another capital-heavy centralized logistics intermediary, **
   - **Supplier / Distributor:** Full corridor oversight across all buyers, escrow totals, and live transaction feed.
   - **Rider:** Pickup confirmation and active drop-off checklist.
   - **Buyer:** Focused strictly on their own payment, freight savings, ephemeral wallet status, and next eligible action (delivery confirmation stays gated until rider pickup).
-- **1-Click Testnet Sandbox + Freighter:** Spin up 6 Friendbot-funded Testnet actors (Supplier, Rider, Distributor, Buyers 1–3) in seconds or toggle to **Freighter Wallet** for real browser-wallet signing. Supports up to `500` buyers per stash.
+- **1-Click Testnet Sandbox + Varial (Freighter):** Spin up 6 Friendbot-funded Testnet actors (Supplier, Rider, Distributor, Buyers 1–3) in seconds or toggle to **Varial Wallet** (formerly Freighter) for real browser-wallet signing. Supports up to `500` buyers per stash.
 
 ---
 
@@ -98,7 +98,7 @@ Instead of building another capital-heavy centralized logistics intermediary, **
 ┌──────────────────────────────────────────────────────────────────────┐
 │                       Hangr Stash Web App (web/)                     │
 │  / (Landing Page)  ·  /app.html (Isometric Map + Field Pad Chat)     │
-│  · 6-Actor Friendbot Sandbox + Freighter Wallet                      │
+│  · 6-Actor Friendbot Sandbox + Varial (Freighter) Wallet             │
 │  · Sponsored Ephemeral Session Wallets (CAP-33 + accountMerge)       │
 │  · WebAuthn ES256 / P-256 Passkey Registration & Signing             │
 └─────────────────────────────────┬────────────────────────────────────┘
@@ -187,7 +187,7 @@ hangr-stash-protocol/
 │       ├── app.js              # Isometric map, role-scoped Field Pad, ephemeral flows
 │       ├── config.js           # Testnet contract IDs & RPC config
 │       ├── soroban.js          # Soroban RPC client, pagination, CAP-33 sponsorship
-│       ├── wallet.js           # 6-actor Sandbox, Freighter, ephemeral wallet store
+│       ├── wallet.js           # 6-actor Sandbox, Varial (Freighter), ephemeral wallet store
 │       ├── passkey.js          # WebAuthn ES256/P-256 SPKI + low-s 64-byte codec
 │       ├── presets.js          # CrossWard, CrossRegion, CrossCountry & Fast Demo presets
 │       └── errors.js           # Human-readable mapping for all 32 StashError codes

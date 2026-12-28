@@ -107,7 +107,7 @@ export async function connectFreighter() {
   const conn = await isConnected();
   const connected = typeof conn === 'boolean' ? conn : Boolean(conn?.isConnected);
   if (!connected) {
-    throw new Error('Freighter extension not detected. Install Freighter or use Sandbox Mode.');
+    throw new Error('Varial (Freighter) extension not detected. Install Varial or use Demo Roles.');
   }
   const access = await requestAccess();
   if (access?.error) {
@@ -125,7 +125,7 @@ export function getFreighterSigner(publicKey) {
   if (!publicKey) return null;
   return {
     publicKey,
-    label: 'Freighter',
+    label: 'Varial',
     mode: 'freighter',
     async signXdr(xdr) {
       const res = await signTransaction(xdr, {

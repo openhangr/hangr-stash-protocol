@@ -562,11 +562,11 @@ function handleResetSandbox() {
 
 async function handleConnectFreighter() {
   state.error = null;
-  state.busyLabel = 'Connecting Freighter…';
+  state.busyLabel = 'Connecting Varial…';
   render();
   try {
     state.freighterAddress = await connectFreighter();
-    state.notice = `Connected Freighter (${shortAddr(state.freighterAddress)})`;
+    state.notice = `Connected Varial (${shortAddr(state.freighterAddress)})`;
     await refreshActiveBalance();
   } catch (err) {
     state.error = err.message || String(err);
@@ -579,7 +579,7 @@ async function handleConnectFreighter() {
 async function handleMintTusdc() {
   const signer = getActiveSigner();
   if (!signer) {
-    state.error = 'Set up demo accounts or connect Freighter first.';
+    state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
     render();
     return;
   }
@@ -613,7 +613,7 @@ async function handleMintTusdc() {
 async function handleCreateStashSubmit(formValues) {
   const signer = getActiveSigner();
   if (!signer) {
-    state.error = 'Set up demo accounts or connect Freighter first.';
+    state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
     render();
     return;
   }
@@ -677,7 +677,7 @@ async function handleCreateStashSubmit(formValues) {
 async function handleJoinStashSubmit() {
   const parentSigner = getActiveSigner();
   if (!parentSigner || !state.stash) {
-    state.error = 'Set up demo accounts or connect Freighter first.';
+    state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
     render();
     return;
   }
@@ -1346,12 +1346,12 @@ function renderAccountPopover(activeSigner) {
         ${
           state.freighterAddress
             ? `Connected: <span class="mono">${escapeHtml(shortAddr(state.freighterAddress))}</span>`
-            : 'Connect your Freighter browser wallet on Stellar Testnet.'
+            : 'Connect your Varial (Freighter) browser wallet on Stellar Testnet.'
         }
       </div>
       <div class="pop-actions">
         <button type="button" class="hdr-btn hdr-btn-primary" id="btn-connect-freighter" ${busy ? 'disabled' : ''}>
-          ${state.freighterAddress ? 'Reconnect Freighter' : 'Connect Freighter'}
+          ${state.freighterAddress ? 'Reconnect Varial' : 'Connect Varial'}
         </button>
         ${
           state.freighterAddress
@@ -1372,7 +1372,7 @@ function renderAccountPopover(activeSigner) {
       </div>
       <div class="pop-tabs">
         <button type="button" class="pop-tab ${isSandbox ? 'is-active' : ''}" data-wallet-mode="sandbox">Demo Roles</button>
-        <button type="button" class="pop-tab ${!isSandbox ? 'is-active' : ''}" data-wallet-mode="freighter">Freighter</button>
+        <button type="button" class="pop-tab ${!isSandbox ? 'is-active' : ''}" data-wallet-mode="freighter">Varial</button>
       </div>
       ${bodyHtml}
     </div>
@@ -2910,7 +2910,7 @@ function renderSpendingHistorySection(activeSigner) {
         <div class="wallet-empty">
           ${
             !parentAddr
-              ? 'Connect Freighter or start Demo Roles to view spending history.'
+              ? 'Connect Varial (Freighter) or start Demo Roles to view spending history.'
               : userHistory.length === 0
                 ? `No spending activity recorded yet for ${escapeHtml(cleanLabel(activeSigner?.label, 'this account'))}.`
                 : 'No entries match this wallet filter.'
@@ -2975,7 +2975,7 @@ function renderWalletsTab(activeSigner) {
   const busy = Boolean(state.busyLabel);
   const modeLabel =
     activeSigner?.mode === 'freighter'
-      ? 'Freighter (non-custodial)'
+      ? 'Varial (non-custodial)'
       : activeSigner
         ? `${activeSigner.label} (non-custodial)`
         : 'Not connected';
@@ -3084,7 +3084,7 @@ function renderWalletsTab(activeSigner) {
             `
             : `
               <div class="wallet-empty">
-                No wallet connected. Open the account menu above to start Demo Roles or connect Freighter.
+                No wallet connected. Open the account menu above to start Demo Roles or connect Varial (Freighter).
               </div>
             `
         }

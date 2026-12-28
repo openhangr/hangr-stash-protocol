@@ -161,7 +161,7 @@ export function renderCreateStashCard(form, options = {}) {
 
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;flex-wrap:wrap;">
           <span class="muted" style="font-size:12px;">
-            ${hasSigner ? 'Opens a new group chat thread backed by Stellar escrow.' : 'Set up demo accounts or connect Freighter in the bottom-left menu first.'}
+            ${hasSigner ? 'Opens a new group chat thread backed by Stellar escrow.' : 'Set up demo accounts or connect Varial (Freighter) in the account menu first.'}
           </span>
           <button type="submit" class="btn btn-primary" ${isBusy || !hasSigner ? 'disabled' : ''}>
             ${isBusy ? 'Starting Group Run…' : 'Start Group Run'}
