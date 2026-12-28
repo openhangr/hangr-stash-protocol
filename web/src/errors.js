@@ -47,5 +47,8 @@ export function formatContractError(err) {
     }
     return `Contract error #${code}: ${raw}`;
   }
+  if (/Error\(WasmVm,\s*InvalidAction\)/i.test(raw)) {
+    return 'Transaction rejected by token/contract (usually insufficient TUSDC balance). Click "+1,000 TUSDC" in the account menu or Wallets tab to mint test funds and try again.';
+  }
   return raw;
 }

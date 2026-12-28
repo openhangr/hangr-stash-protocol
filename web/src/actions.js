@@ -423,17 +423,36 @@ export async function handleJoinStashSubmit() {
   let ephemeralRecord = null;
 
   try {
-    if (useEphemeral) {
-      const quotedDeposit =
-        state.geo.quoteStroops !== null
-          ? state.geo.quoteStroops
-          : await quoteDeliveryDeposit(state.stash.id, state.geo.lat_e6, state.geo.lon_e6);
-      const totalDeposit = goodsAmount + quotedDeposit;
+    state.busyLabel = 'Checking TUSDC balance…';
+    requestRender();
 
-      const existing = getEphemeralWallet(state.stash.id, parentSigner.publicKey);
-      if (existing && existing.status === 'active' && existing.secret) {
+    const quotedDeposit =
+      state.geo.quoteStroops !== null
+        ? state.geo.quoteStroops
+        : await quoteDeliveryDeposit(state.stash.id, state.geo.lat_e6, state.geo.lon_e6);
+    const totalDeposit = goodsAmount + quotedDeposit;
+
+    const existing = useEphemeral
+      ? getEphemeralWallet(state.stash.id, parentSigner.publicKey)
+      : null;
+    const existingEphActive = Boolean(existing && existing.status === 'active' && existing.secret);
+
+    const [parentBal, existingEphBal] = await Promise.all([
+      getTokenBalance(parentSigner.publicKey),
+      existingEphActive ? getTokenBalance(existing.publicKey) : Promise.resolve(0n),
+    ]);
+    state.activeBalance = parentBal;
+
+    const availableBal = existingEphActive ? parentBal + existingEphBal : parentBal;
+    if (availableBal < totalDeposit) {
+      state.error = `Insufficient TUSDC balance: you have $${formatTusdc(availableBal)} TUSDC, but joining requires $${formatTusdc(totalDeposit)} TUSDC ($${formatTusdc(goodsAmount)} goods + $${formatTusdc(quotedDeposit)} freight deposit). Click "+1,000 TUSDC" in the account menu or Wallets tab to mint test funds.`;
+      return;
+    }
+
+    if (useEphemeral) {
+      if (existingEphActive) {
         ephemeralRecord = existing;
-        const currentBal = await getTokenBalance(ephemeralRecord.publicKey);
+        const currentBal = existingEphBal;
         if (currentBal < totalDeposit) {
           const shortfall = totalDeposit - currentBal;
           state.busyLabel = 'Funding ephemeral wallet…';
