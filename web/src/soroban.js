@@ -132,6 +132,57 @@ export async function readContract(contractId, method, args = [], sourcePublicKe
   return scValToNative(sim.result.retval);
 }
 
+const INCLUSION_FEE = '10000'; // 0.001 XLM inclusion fee avoids Testnet surge-pricing drops
+
+async function sendAndWaitTransaction(signedTx, { expectSoroban = true } = {}) {
+  let sendRes = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    sendRes = await server.sendTransaction(signedTx);
+    if (sendRes.status === 'PENDING' || sendRes.status === 'DUPLICATE') {
+      break;
+    }
+    if (sendRes.status === 'TRY_AGAIN_LATER') {
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+      continue;
+    }
+    if (sendRes.status === 'ERROR') {
+      throw new Error(formatContractError(JSON.stringify(sendRes.errorResult || sendRes)));
+    }
+    throw new Error(`Unexpected transaction submission status: ${sendRes.status}`);
+  }
+
+  if (!sendRes || (sendRes.status !== 'PENDING' && sendRes.status !== 'DUPLICATE')) {
+    throw new Error(
+      `Stellar Testnet is busy (${sendRes?.status || 'no response'}). Please retry in a few seconds.`
+    );
+  }
+
+  const hash = sendRes.hash;
+  const maxAttempts = 50; // ~60s
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    let statusRes;
+    try {
+      statusRes = await server.getTransaction(hash);
+    } catch {
+      continue;
+    }
+    if (statusRes.status === 'SUCCESS') {
+      const retval =
+        expectSoroban && statusRes.returnValue ? scValToNative(statusRes.returnValue) : null;
+      return { hash, retval, ledger: statusRes.ledger };
+    }
+    if (statusRes.status === 'FAILED') {
+      throw new Error(
+        `${expectSoroban ? 'Transaction' : 'Classic Stellar transaction'} failed on-chain (${hash}).`
+      );
+    }
+  }
+  throw new Error(
+    `Timed out waiting for transaction ${hash}. Testnet may be congested — click Refresh to check if it landed.`
+  );
+}
+
 /**
  * State-changing Soroban invocation: simulate -> assemble -> sign -> send -> poll.
  * `signer` = { publicKey: string, signXdr: (xdr: string) => Promise<string> }
@@ -144,11 +195,11 @@ export async function invokeContract(contractId, method, args = [], signer) {
   const account = await server.getAccount(signer.publicKey);
   const contract = new Contract(contractId);
   const tx = new TransactionBuilder(account, {
-    fee: BASE_FEE,
+    fee: INCLUSION_FEE,
     networkPassphrase: CONFIG.networkPassphrase,
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(60)
+    .setTimeout(120)
     .build();
 
   const sim = await server.simulateTransaction(tx);
@@ -160,26 +211,7 @@ export async function invokeContract(contractId, method, args = [], signer) {
   const signedXdr = await signer.signXdr(prepared.toXDR());
   const signedTx = TransactionBuilder.fromXDR(signedXdr, CONFIG.networkPassphrase);
 
-  const sendRes = await server.sendTransaction(signedTx);
-  if (sendRes.status === 'ERROR') {
-    throw new Error(formatContractError(JSON.stringify(sendRes.errorResult || sendRes)));
-  }
-
-  const hash = sendRes.hash;
-  // Poll until confirmed or failed
-  const maxAttempts = 40;
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, 1200));
-    const statusRes = await server.getTransaction(hash);
-    if (statusRes.status === 'SUCCESS') {
-      const retval = statusRes.returnValue ? scValToNative(statusRes.returnValue) : null;
-      return { hash, retval, ledger: statusRes.ledger };
-    }
-    if (statusRes.status === 'FAILED') {
-      throw new Error(`Transaction failed on-chain (${hash}).`);
-    }
-  }
-  throw new Error(`Timed out waiting for transaction ${hash}.`);
+  return sendAndWaitTransaction(signedTx, { expectSoroban: true });
 }
 
 // ---- High-level contract helpers ----
@@ -237,6 +269,36 @@ export async function getTokenBalance(address) {
   return BigInt(res || 0);
 }
 
+/**
+ * Fetches native XLM balance and CAP-33 sponsorship counts from Horizon.
+ * Returns { exists: false, xlm: null, numSponsored: 0, numSponsoring: 0 } if
+ * the account is unfunded or has been merged/closed.
+ */
+export async function getAccountXlmBalance(address) {
+  if (!address) {
+    return { exists: false, xlm: null, numSponsored: 0, numSponsoring: 0 };
+  }
+  try {
+    const res = await fetch(`${CONFIG.horizonUrl}/accounts/${encodeURIComponent(address)}`);
+    if (res.status === 404) {
+      return { exists: false, xlm: null, numSponsored: 0, numSponsoring: 0 };
+    }
+    if (!res.ok) {
+      throw new Error(`Horizon ${res.status}`);
+    }
+    const data = await res.json();
+    const nativeBal = (data.balances || []).find((b) => b.asset_type === 'native');
+    return {
+      exists: true,
+      xlm: nativeBal ? nativeBal.balance : '0.0000000',
+      numSponsored: Number(data.num_sponsored || 0),
+      numSponsoring: Number(data.num_sponsoring || 0),
+    };
+  } catch {
+    return { exists: false, xlm: null, numSponsored: 0, numSponsoring: 0 };
+  }
+}
+
 export async function mintTestUsdc(recipientAddress, amountStroops, signer) {
   return invokeContract(
     CONFIG.tokenContractId,
@@ -279,7 +341,7 @@ async function submitClassicOperations(operations, primarySigner, extraSigners =
   for (const op of operations) {
     builder.addOperation(op);
   }
-  const tx = builder.setTimeout(60).build();
+  const tx = builder.setTimeout(120).build();
 
   let signedXdr = await primarySigner.signXdr(tx.toXDR());
   for (const extra of extraSigners) {
@@ -289,24 +351,8 @@ async function submitClassicOperations(operations, primarySigner, extraSigners =
   }
   const signedTx = TransactionBuilder.fromXDR(signedXdr, CONFIG.networkPassphrase);
 
-  const sendRes = await server.sendTransaction(signedTx);
-  if (sendRes.status === 'ERROR') {
-    throw new Error(formatContractError(JSON.stringify(sendRes.errorResult || sendRes)));
-  }
-
-  const hash = sendRes.hash;
-  const maxAttempts = 40;
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, 1200));
-    const statusRes = await server.getTransaction(hash);
-    if (statusRes.status === 'SUCCESS') {
-      return { hash, ledger: statusRes.ledger };
-    }
-    if (statusRes.status === 'FAILED') {
-      throw new Error(`Classic Stellar transaction failed on-chain (${hash}).`);
-    }
-  }
-  throw new Error(`Timed out waiting for transaction ${hash}.`);
+  const res = await sendAndWaitTransaction(signedTx, { expectSoroban: false });
+  return { hash: res.hash, ledger: res.ledger };
 }
 
 /**

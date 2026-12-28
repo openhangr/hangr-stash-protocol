@@ -9,6 +9,8 @@ import { CONFIG } from './config.js';
 
 const STORAGE_KEY = 'hangr_stash_sandbox_v1';
 const EPHEMERAL_STORAGE_KEY = 'hangr_stash_ephemeral_v1';
+const SPENDING_HISTORY_KEY = 'hangr_stash_spending_v1';
+const MAX_SPENDING_HISTORY = 150;
 
 export const SANDBOX_ROLES = [
   { id: 'supplier', label: 'Supplier' },
@@ -250,4 +252,53 @@ export function getEphemeralSigner(record) {
       return tx.toXDR();
     },
   };
+}
+
+// ---- Persisted Spending History ----
+
+export function loadSpendingHistory() {
+  try {
+    const raw = localStorage.getItem(SPENDING_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendSpendingEvent(entry) {
+  if (!entry) return null;
+  const list = loadSpendingHistory();
+  const item = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    ts: Date.now(),
+    walletType: entry.walletType || 'non-custodial', // 'non-custodial' | 'ephemeral'
+    direction: entry.direction || 'out', // 'in' | 'out' | 'transfer'
+    asset: entry.asset || 'TUSDC',
+    amountDisplay: entry.amountDisplay || '—',
+    label: entry.label || 'Transaction',
+    actor: entry.actor || 'Account',
+    address: entry.address || null,
+    parentPublicKey: entry.parentPublicKey || null,
+    stashId: entry.stashId ? Number(entry.stashId) : null,
+    hash: entry.hash || null,
+  };
+  list.unshift(item);
+  if (list.length > MAX_SPENDING_HISTORY) {
+    list.length = MAX_SPENDING_HISTORY;
+  }
+  localStorage.setItem(SPENDING_HISTORY_KEY, JSON.stringify(list));
+  return item;
+}
+
+export function clearSpendingHistory(parentPublicKey = null) {
+  if (!parentPublicKey) {
+    localStorage.removeItem(SPENDING_HISTORY_KEY);
+    return;
+  }
+  const kept = loadSpendingHistory().filter(
+    (item) => item.parentPublicKey !== parentPublicKey && item.address !== parentPublicKey
+  );
+  localStorage.setItem(SPENDING_HISTORY_KEY, JSON.stringify(kept));
 }

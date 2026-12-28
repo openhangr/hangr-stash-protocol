@@ -1,5 +1,6 @@
 import {
   CONFIG,
+  accountExplorerUrl,
   contractExplorerUrl,
   shortAddr,
   txExplorerUrl,
@@ -13,6 +14,7 @@ import {
   createEphemeralAccount,
   createStash,
   formatTusdc,
+  getAccountXlmBalance,
   getPasskeyChallenge,
   getStash,
   getStashCount,
@@ -52,8 +54,10 @@ import {
 } from './components/timelineBar.js';
 import {
   SANDBOX_ROLES,
+  appendSpendingEvent,
   clearEphemeralWalletsForParents,
   clearSandbox,
+  clearSpendingHistory,
   connectFreighter,
   createEphemeralWalletRecord,
   findEphemeralWalletByAddress,
@@ -61,7 +65,9 @@ import {
   getEphemeralWallet,
   getFreighterSigner,
   getSandboxSigner,
+  loadEphemeralWallets,
   loadSandbox,
+  loadSpendingHistory,
   markEphemeralWalletSwept,
   saveEphemeralWallet,
   saveSandbox,
@@ -167,8 +173,15 @@ const state = {
   // UI state (minimal: only header + map + field pad)
   mapMode: 'S', // 'S' | 'M'
   panelHidden: false,
-  activeTab: 'chat', // 'chat' | 'stashes' | 'create'
+  activeTab: 'chat', // 'chat' | 'stashes' | 'wallets' | 'create'
   showAccountMenu: false,
+
+  walletBalances: {
+    loading: false,
+    lastUpdated: null,
+    byAddress: {},
+  },
+  historyFilter: 'all', // 'all' | 'non-custodial' | 'ephemeral'
 
   createForm: buildDefaultCreateForm(undefined, initialSandbox),
 
@@ -357,6 +370,78 @@ async function refreshActiveBalance() {
     state.activeBalance = null;
   }
   render();
+  if (state.activeTab === 'wallets') {
+    refreshWalletBalances();
+  }
+}
+
+function formatXlm(xlmStr) {
+  if (xlmStr === null || xlmStr === undefined) return '—';
+  const n = Number(xlmStr);
+  if (!Number.isFinite(n)) return '—';
+  if (n === 0) return '0.00';
+  if (n < 1) return n.toFixed(4);
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function listAllEphemeralRecords() {
+  const map = loadEphemeralWallets();
+  return Object.values(map)
+    .filter((rec) => rec && rec.publicKey)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+async function refreshWalletBalances() {
+  const signer = getActiveSigner();
+  const ephemerals = listAllEphemeralRecords();
+  const addresses = new Set();
+  if (signer?.publicKey) addresses.add(signer.publicKey);
+  for (const eph of ephemerals) {
+    if (eph.publicKey) addresses.add(eph.publicKey);
+  }
+  if (addresses.size === 0) {
+    state.walletBalances.loading = false;
+    render();
+    return;
+  }
+
+  state.walletBalances.loading = true;
+  render();
+
+  try {
+    const entries = await Promise.all(
+      Array.from(addresses).map(async (addr) => {
+        const [tusdc, xlmInfo] = await Promise.all([
+          getTokenBalance(addr).catch(() => null),
+          getAccountXlmBalance(addr),
+        ]);
+        return [
+          addr,
+          {
+            tusdc,
+            xlm: xlmInfo.xlm,
+            exists: xlmInfo.exists,
+            numSponsored: xlmInfo.numSponsored,
+            numSponsoring: xlmInfo.numSponsoring,
+          },
+        ];
+      })
+    );
+
+    const nextMap = { ...state.walletBalances.byAddress };
+    for (const [addr, info] of entries) {
+      nextMap[addr] = info;
+    }
+    state.walletBalances.byAddress = nextMap;
+    state.walletBalances.lastUpdated = Date.now();
+
+    if (signer?.publicKey && nextMap[signer.publicKey]?.tusdc !== null && nextMap[signer.publicKey]?.tusdc !== undefined) {
+      state.activeBalance = nextMap[signer.publicKey].tusdc;
+    }
+  } finally {
+    state.walletBalances.loading = false;
+    render();
+  }
 }
 
 async function loadStashData(stashId = state.selectedStashId) {
@@ -504,6 +589,17 @@ async function handleMintTusdc() {
   try {
     const res = await mintTestUsdc(signer.publicKey, MINT_AMOUNT_STROOPS, signer);
     pushTxLog({ action: 'Minted $1,000 TUSDC', actor: signer.label, status: 'SUCCESS', hash: res.hash });
+    appendSpendingEvent({
+      walletType: 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: '+$1,000.00',
+      label: 'Testnet faucet mint',
+      actor: signer.label,
+      address: signer.publicKey,
+      parentPublicKey: signer.publicKey,
+      hash: res.hash,
+    });
     state.notice = `Added $1,000.00 TUSDC to ${cleanLabel(signer.label, 'account')}.`;
     await refreshActiveBalance();
   } catch (err) {
@@ -633,6 +729,18 @@ async function handleJoinStashSubmit() {
             status: 'SUCCESS',
             hash: fundRes.hash,
           });
+          appendSpendingEvent({
+            walletType: 'non-custodial',
+            direction: 'transfer',
+            asset: 'TUSDC',
+            amountDisplay: `⇄ $${formatTusdc(shortfall)}`,
+            label: 'Topped up ephemeral wallet',
+            actor: parentSigner.label,
+            address: parentSigner.publicKey,
+            parentPublicKey: parentSigner.publicKey,
+            stashId: state.stash.id,
+            hash: fundRes.hash,
+          });
         }
       } else {
         ephemeralRecord = createEphemeralWalletRecord(
@@ -657,6 +765,18 @@ async function handleJoinStashSubmit() {
           status: 'SUCCESS',
           hash: createRes.hash,
         });
+        appendSpendingEvent({
+          walletType: 'non-custodial',
+          direction: 'transfer',
+          asset: 'XLM',
+          amountDisplay: '⇄ 0.50 XLM',
+          label: 'Funded ephemeral fees + sponsored reserve',
+          actor: parentSigner.label,
+          address: ephemeralRecord.publicKey,
+          parentPublicKey: parentSigner.publicKey,
+          stashId: state.stash.id,
+          hash: createRes.hash,
+        });
 
         state.busyLabel = 'Funding ephemeral wallet (2/3)…';
         render();
@@ -672,6 +792,18 @@ async function handleJoinStashSubmit() {
           action: `Funded ephemeral wallet ($${formatTusdc(totalDeposit)} TUSDC)`,
           actor: parentSigner.label,
           status: 'SUCCESS',
+          hash: fundRes.hash,
+        });
+        appendSpendingEvent({
+          walletType: 'non-custodial',
+          direction: 'transfer',
+          asset: 'TUSDC',
+          amountDisplay: `⇄ $${formatTusdc(totalDeposit)}`,
+          label: 'Funded ephemeral wallet',
+          actor: parentSigner.label,
+          address: ephemeralRecord.publicKey,
+          parentPublicKey: parentSigner.publicKey,
+          stashId: state.stash.id,
           hash: fundRes.hash,
         });
       }
@@ -705,10 +837,23 @@ async function handleJoinStashSubmit() {
       },
       buyerSigner
     );
+    const joinDepositEst = goodsAmount + (state.geo.quoteStroops ?? 0n);
     pushTxLog({
       action: `Joined Stash #${state.stash.id}${useEphemeral ? ` via ephemeral ${shortAddr(buyerAddress)}` : ''}${passkeyPkBytes ? ' (+Passkey)' : ''}`,
       actor: parentSigner.label,
       status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: useEphemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `-$${formatTusdc(joinDepositEst)}`,
+      label: `Escrow deposit (goods + freight)`,
+      actor: parentSigner.label,
+      address: buyerAddress,
+      parentPublicKey: parentSigner.publicKey,
+      stashId: state.stash.id,
       hash: res.hash,
     });
     const ephNote = useEphemeral
@@ -754,6 +899,18 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
       status: 'SUCCESS',
       hash: sweepTx,
     });
+    appendSpendingEvent({
+      walletType: 'ephemeral',
+      direction: 'transfer',
+      asset: 'TUSDC',
+      amountDisplay: `⇄ $${formatTusdc(bal)}`,
+      label: 'Swept back to non-custodial',
+      actor: ephemeralRecord.parentLabel,
+      address: ephemeralRecord.publicKey,
+      parentPublicKey: ephemeralRecord.parentPublicKey,
+      stashId: ephemeralRecord.stashId,
+      hash: sweepTx,
+    });
   }
 
   state.busyLabel = 'Merging & closing ephemeral wallet…';
@@ -768,6 +925,18 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
     action: `Merged & closed ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)} (XLM reclaimed)`,
     actor: ephemeralRecord.parentLabel,
     status: 'SUCCESS',
+    hash: mergeRes.hash,
+  });
+  appendSpendingEvent({
+    walletType: 'non-custodial',
+    direction: 'in',
+    asset: 'XLM',
+    amountDisplay: '+XLM reclaimed',
+    label: 'Merged & closed ephemeral wallet',
+    actor: ephemeralRecord.parentLabel,
+    address: ephemeralRecord.publicKey,
+    parentPublicKey: ephemeralRecord.parentPublicKey,
+    stashId: ephemeralRecord.stashId,
     hash: mergeRes.hash,
   });
   return { sweepTx, mergeTx: mergeRes.hash, sweptTusdc };
@@ -845,6 +1014,18 @@ async function handleClaimSavings(buyerAddress) {
       status: 'SUCCESS',
       hash: res.hash,
     });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: `+$${formatTusdc(res.refundedStroops)}`,
+      label: 'Freight savings refunded',
+      actor: displayActor,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
     let sweepNote = '';
     if (ephemeral) {
       const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
@@ -895,6 +1076,18 @@ async function handleAttestBuyerDelivery(buyerAddress) {
       action: `Confirmed delivery & released $${formatTusdc(res.releasedStroops)} (goods + freight, #${state.stash.id})`,
       actor: displayActor,
       status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `$${formatTusdc(res.releasedStroops)}`,
+      label: 'Delivery confirmed · escrow settled',
+      actor: displayActor,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
       hash: res.hash,
     });
     let sweepNote = '';
@@ -953,6 +1146,18 @@ async function handleAttestBuyerDeliveryPasskey(buyerAddress) {
       status: 'SUCCESS',
       hash: res.hash,
     });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `$${formatTusdc(res.releasedStroops)}`,
+      label: 'Passkey delivery · escrow settled',
+      actor: displayActor || signer.label,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
     let sweepNote = '';
     if (ephemeral) {
       const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
@@ -1006,6 +1211,18 @@ async function handleClaimRefund(buyerAddress) {
       action: `Claimed $${formatTusdc(res.refundedStroops)} refund`,
       actor: displayActor,
       status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: `+$${formatTusdc(res.refundedStroops)}`,
+      label: 'Stash refund claimed',
+      actor: displayActor,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
       hash: res.hash,
     });
     let sweepNote = '';
@@ -2622,6 +2839,296 @@ function renderCreateTab(activeSigner) {
   `;
 }
 
+function formatRelativeTime(ts) {
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 10) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
+function renderSpendingHistorySection(activeSigner) {
+  const parentAddr = activeSigner?.publicKey || null;
+  const userHistory = parentAddr
+    ? loadSpendingHistory().filter(
+        (item) => item.parentPublicKey === parentAddr || item.address === parentAddr
+      )
+    : [];
+  const filter = state.historyFilter || 'all';
+  const filtered =
+    filter === 'all'
+      ? userHistory
+      : userHistory.filter((item) => item.walletType === filter);
+
+  const rowsHtml =
+    filtered.length > 0
+      ? filtered
+          .map((item) => {
+            const typeTag =
+              item.walletType === 'ephemeral'
+                ? '<span class="wallet-tag is-sponsored">Ephemeral</span>'
+                : '<span class="wallet-tag">Non-custodial</span>';
+            const stashBtn = item.stashId
+              ? `<button type="button" class="history-stash-btn" data-select-stash="${item.stashId}">#${item.stashId}</button>`
+              : '';
+            const txLink = item.hash
+              ? `<a class="hc-link" href="${txExplorerUrl(item.hash)}" target="_blank" rel="noreferrer">tx ↗</a>`
+              : '';
+            const dirClass =
+              item.direction === 'in'
+                ? 'is-in'
+                : item.direction === 'transfer'
+                  ? 'is-transfer'
+                  : 'is-out';
+
+            return `
+              <div class="history-row">
+                <div class="history-row-top">
+                  <span class="history-label">${escapeHtml(item.label)}</span>
+                  <span class="history-amt ${dirClass}">${escapeHtml(item.amountDisplay)}</span>
+                </div>
+                <div class="history-row-meta">
+                  <span class="history-meta-left">
+                    ${typeTag}
+                    ${stashBtn}
+                    <span>${escapeHtml(cleanLabel(item.actor, 'Account'))}</span>
+                    <span>·</span>
+                    <span>${formatRelativeTime(item.ts)}</span>
+                  </span>
+                  <span>${txLink}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : `
+        <div class="wallet-empty">
+          ${
+            !parentAddr
+              ? 'Connect Freighter or start Demo Roles to view spending history.'
+              : userHistory.length === 0
+                ? `No spending activity recorded yet for ${escapeHtml(cleanLabel(activeSigner?.label, 'this account'))}.`
+                : 'No entries match this wallet filter.'
+          }
+        </div>
+      `;
+
+  return `
+    <div class="wallet-section">
+      <div class="wallet-section-head">
+        <span>Spending history (${filtered.length})</span>
+        ${
+          userHistory.length > 0
+            ? '<button type="button" class="wallet-mini-btn" id="btn-clear-history">Clear</button>'
+            : ''
+        }
+      </div>
+      <div class="history-filters">
+        <div class="history-filter-group" role="group" aria-label="Filter spending history">
+          <button type="button" class="history-filter-btn ${filter === 'all' ? 'is-active' : ''}" data-history-filter="all">All</button>
+          <button type="button" class="history-filter-btn ${filter === 'non-custodial' ? 'is-active' : ''}" data-history-filter="non-custodial">Non-custodial</button>
+          <button type="button" class="history-filter-btn ${filter === 'ephemeral' ? 'is-active' : ''}" data-history-filter="ephemeral">Ephemeral</button>
+        </div>
+      </div>
+      ${rowsHtml}
+    </div>
+  `;
+}
+
+function renderWalletsTab(activeSigner) {
+  const allEphemerals = listAllEphemeralRecords();
+  const parentAddr = activeSigner?.publicKey || null;
+  const myEphemerals = parentAddr
+    ? allEphemerals.filter((e) => e.parentPublicKey === parentAddr)
+    : [];
+  const otherEphemerals = parentAddr
+    ? allEphemerals.filter((e) => e.parentPublicKey !== parentAddr)
+    : allEphemerals;
+
+  const balMap = state.walletBalances.byAddress;
+  const parentInfo = parentAddr ? balMap[parentAddr] : null;
+  const parentTusdc = parentInfo?.tusdc ?? state.activeBalance;
+  const parentXlm = parentInfo?.xlm ?? null;
+
+  let activeEphTusdc = 0n;
+  let activeEphXlm = 0;
+  let activeEphCount = 0;
+  for (const eph of myEphemerals) {
+    if (eph.status === 'active') {
+      activeEphCount += 1;
+      const info = balMap[eph.publicKey];
+      if (info?.tusdc !== null && info?.tusdc !== undefined) {
+        activeEphTusdc += info.tusdc;
+      }
+      if (info?.xlm) {
+        const n = Number(info.xlm);
+        if (Number.isFinite(n)) activeEphXlm += n;
+      }
+    }
+  }
+
+  const busy = Boolean(state.busyLabel);
+  const modeLabel =
+    activeSigner?.mode === 'freighter'
+      ? 'Freighter (non-custodial)'
+      : activeSigner
+        ? `${activeSigner.label} (non-custodial)`
+        : 'Not connected';
+
+  const renderEphemeralRow = (eph, allowSweep) => {
+    const info = balMap[eph.publicKey];
+    const isActive = eph.status === 'active';
+    const statusLabel = isActive ? 'Active' : 'Merged';
+    const tusdcStr =
+      info && info.tusdc !== null && info.tusdc !== undefined
+        ? `$${formatTusdc(info.tusdc)}`
+        : isActive
+          ? '—'
+          : '$0.00';
+    const xlmStr =
+      info && info.exists
+        ? `${formatXlm(info.xlm)} XLM`
+        : isActive
+          ? '—'
+          : '0.00 XLM (closed)';
+    const sponsoredBadge =
+      info?.numSponsored > 0
+        ? '<span class="wallet-tag is-sponsored">Sponsored reserve</span>'
+        : '';
+
+    return `
+      <div class="wallet-row ${isActive ? '' : 'is-closed'}">
+        <div class="wallet-row-top">
+          <div class="wallet-row-title">
+            <span class="wallet-name">Stash #${eph.stashId}</span>
+            <span class="wallet-tag ${isActive ? 'is-live' : 'is-closed'}">${statusLabel}</span>
+            ${sponsoredBadge}
+          </div>
+          <div class="wallet-bal-col">
+            <span class="wallet-bal-usdc">${tusdcStr}</span>
+            <span class="wallet-bal-xlm">${xlmStr}</span>
+          </div>
+        </div>
+        <div class="wallet-row-meta">
+          <span class="wallet-addr-wrap">
+            <span>${escapeHtml(eph.parentLabel || 'Buyer')}</span>
+            <span>·</span>
+            <a class="hc-link" href="${accountExplorerUrl(eph.publicKey)}" target="_blank" rel="noreferrer">${shortAddr(eph.publicKey, 6, 5)}</a>
+          </span>
+          <span class="wallet-row-actions">
+            <button type="button" class="wallet-mini-btn" data-select-stash="${eph.stashId}">Open</button>
+            ${
+              allowSweep && isActive
+                ? `<button type="button" class="wallet-mini-btn is-accent" data-sweep-ephemeral-stash="${eph.stashId}" ${busy ? 'disabled' : ''}>Sweep &amp; merge</button>`
+                : ''
+            }
+          </span>
+        </div>
+      </div>
+    `;
+  };
+
+  return `
+    <div class="wallet-tab">
+      <div class="wallet-summary-strip">
+        <div class="wallet-summary-cell">
+          <span class="wallet-summary-k">Non-custodial</span>
+          <span class="wallet-summary-v">${parentTusdc !== null && parentTusdc !== undefined ? `$${formatTusdc(parentTusdc)}` : '—'}</span>
+          <span class="wallet-summary-sub">${parentXlm !== null ? `${formatXlm(parentXlm)} XLM` : '— XLM'}</span>
+        </div>
+        <div class="wallet-summary-cell">
+          <span class="wallet-summary-k">Ephemeral (${activeEphCount} active)</span>
+          <span class="wallet-summary-v">$${formatTusdc(activeEphTusdc)}</span>
+          <span class="wallet-summary-sub">${activeEphXlm > 0 ? `${formatXlm(String(activeEphXlm))} XLM` : '0.00 XLM'}</span>
+        </div>
+        <button type="button" class="hc-btn" id="btn-refresh-wallets" ${state.walletBalances.loading ? 'disabled' : ''}>
+          ${state.walletBalances.loading ? 'Syncing…' : 'Refresh'}
+        </button>
+      </div>
+
+      <div class="wallet-section">
+        <div class="wallet-section-head">
+          <span>Non-custodial wallet</span>
+          ${
+            parentInfo?.numSponsoring > 0
+              ? `<span class="wallet-tag is-sponsored">Sponsoring ${parentInfo.numSponsoring}</span>`
+              : ''
+          }
+        </div>
+        ${
+          activeSigner
+            ? `
+              <div class="wallet-row is-primary">
+                <div class="wallet-row-top">
+                  <div class="wallet-row-title">
+                    <span class="wallet-name">${escapeHtml(modeLabel)}</span>
+                  </div>
+                  <div class="wallet-bal-col">
+                    <span class="wallet-bal-usdc">${parentTusdc !== null && parentTusdc !== undefined ? `$${formatTusdc(parentTusdc)} TUSDC` : '—'}</span>
+                    <span class="wallet-bal-xlm">${parentXlm !== null ? `${formatXlm(parentXlm)} XLM` : '— XLM'}</span>
+                  </div>
+                </div>
+                <div class="wallet-row-meta">
+                  <a class="hc-link" href="${accountExplorerUrl(activeSigner.publicKey)}" target="_blank" rel="noreferrer">${shortAddr(activeSigner.publicKey, 8, 6)}</a>
+                  <span class="wallet-row-actions">
+                    <button type="button" class="wallet-mini-btn" id="btn-wallet-copy-addr" data-copy-addr="${escapeHtml(activeSigner.publicKey)}">Copy</button>
+                    <button type="button" class="wallet-mini-btn is-accent" id="btn-wallet-mint-tusdc" ${busy ? 'disabled' : ''}>+1,000 TUSDC</button>
+                  </span>
+                </div>
+              </div>
+            `
+            : `
+              <div class="wallet-empty">
+                No wallet connected. Open the account menu above to start Demo Roles or connect Freighter.
+              </div>
+            `
+        }
+      </div>
+
+      <div class="wallet-section">
+        <div class="wallet-section-head">
+          <span>Ephemeral session wallets (${myEphemerals.length})</span>
+          <span class="wallet-section-hint">Per-stash · auto-swept on settle</span>
+        </div>
+        ${
+          myEphemerals.length > 0
+            ? myEphemerals.map((eph) => renderEphemeralRow(eph, true)).join('')
+            : `
+              <div class="wallet-empty">
+                No ephemeral wallets yet for this account. Join a Stash with "Ephemeral session wallet" checked to create one.
+              </div>
+            `
+        }
+      </div>
+
+      ${
+        otherEphemerals.length > 0
+          ? `
+            <div class="wallet-section">
+              <details class="wallet-dropdown">
+                <summary class="wallet-section-head wallet-dropdown-summary">
+                  <span>Other Demo Role ephemerals (${otherEphemerals.length})</span>
+                  <span class="wallet-dropdown-caret" aria-hidden="true">▾</span>
+                </summary>
+                <div class="wallet-dropdown-body">
+                  ${otherEphemerals.map((eph) => renderEphemeralRow(eph, false)).join('')}
+                </div>
+              </details>
+            </div>
+          `
+          : ''
+      }
+
+      ${renderSpendingHistorySection(activeSigner)}
+    </div>
+  `;
+}
+
 function renderFieldPad(activeSigner) {
   const stash = state.stash;
   const statusKey = String(stash?.status || '').toLowerCase();
@@ -2643,11 +3150,17 @@ function renderFieldPad(activeSigner) {
       `
       : '';
 
+  const activeEphCount = listAllEphemeralRecords().filter(
+    (e) => e.status === 'active' && (!activeSigner || e.parentPublicKey === activeSigner.publicKey)
+  ).length;
+
   let bodyHtml = '';
   if (state.activeTab === 'create') {
     bodyHtml = renderCreateTab(activeSigner);
   } else if (state.activeTab === 'stashes') {
     bodyHtml = renderStashesTab();
+  } else if (state.activeTab === 'wallets') {
+    bodyHtml = renderWalletsTab(activeSigner);
   } else {
     bodyHtml = renderChatTab(activeSigner);
   }
@@ -2672,6 +3185,9 @@ function renderFieldPad(activeSigner) {
         </button>
         <button type="button" class="fp-tab ${state.activeTab === 'stashes' || state.activeTab === 'create' ? 'is-active' : ''}" data-fp-tab="stashes">
           Stashes (${state.stashCount})
+        </button>
+        <button type="button" class="fp-tab ${state.activeTab === 'wallets' ? 'is-active' : ''}" data-fp-tab="wallets">
+          Wallets${activeEphCount > 0 ? ` (${activeEphCount})` : ''}
         </button>
       </div>
 
@@ -2823,8 +3339,55 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       state.activeTab = btn.dataset.fpTab;
       render();
+      if (state.activeTab === 'wallets') {
+        refreshWalletBalances();
+      }
     });
   });
+
+  // Wallets tab actions
+  const refreshWalletsBtn = document.getElementById('btn-refresh-wallets');
+  if (refreshWalletsBtn) {
+    refreshWalletsBtn.addEventListener('click', () => refreshWalletBalances());
+  }
+
+  const walletMintBtn = document.getElementById('btn-wallet-mint-tusdc');
+  if (walletMintBtn) {
+    walletMintBtn.addEventListener('click', handleMintTusdc);
+  }
+
+  const copyAddrBtn = document.getElementById('btn-wallet-copy-addr');
+  if (copyAddrBtn) {
+    copyAddrBtn.addEventListener('click', async () => {
+      const addr = copyAddrBtn.dataset.copyAddr;
+      if (!addr) return;
+      try {
+        await navigator.clipboard.writeText(addr);
+        copyAddrBtn.textContent = 'Copied';
+        setTimeout(() => {
+          if (copyAddrBtn.isConnected) copyAddrBtn.textContent = 'Copy';
+        }, 1200);
+      } catch {
+        // ignore clipboard error
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-history-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.historyFilter = btn.dataset.historyFilter;
+      render();
+    });
+  });
+
+  const clearHistBtn = document.getElementById('btn-clear-history');
+  if (clearHistBtn) {
+    clearHistBtn.addEventListener('click', () => {
+      const active = getActiveSigner();
+      clearSpendingHistory(active?.publicKey || null);
+      render();
+    });
+  }
 
   // Dismiss banners
   const dismissErr = document.getElementById('btn-dismiss-error');
