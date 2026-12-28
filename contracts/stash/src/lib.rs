@@ -2,20 +2,28 @@
 
 pub mod errors;
 pub mod geo;
+pub mod passkey;
+pub mod pricing;
+pub mod storage;
 pub mod types;
 
 #[cfg(test)]
 mod test;
 
-use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, Vec};
 
 use crate::errors::StashError;
 use crate::geo::{classify_point, validate_zone, Ring};
+use crate::passkey::{
+    base64url_encode_32, client_data_contains_challenge, compute_passkey_challenge,
+};
+use crate::pricing::{
+    compute_actual_delivery_fee, compute_delivery_deposit, finalize_lock, resolve_buyer_leg,
+    BPS_DENOMINATOR,
+};
+use crate::storage::{load_buyer_leg, load_stash, save_buyer_leg, save_stash};
 use crate::types::{BuyerLeg, DataKey, GeoZone, StashAgreement, StashScope, StashStatus};
 
-const BPS_DENOMINATOR: i128 = 10_000;
-const MIN_DEPOSIT_BPS: i128 = 3_334;
 const MAX_BUYERS_PAGE_LIMIT: u32 = 100;
 
 #[contract]
@@ -665,157 +673,6 @@ impl StashContract {
     }
 }
 
-/// Computes the dynamic delivery deposit for buyer `buyer_index` (0-indexed):
-/// `core_bps(k) = max(3_334, ceil(30_000 / (k + 3)))`
-/// (`100% -> 75% -> 60% -> 50% -> 42.86% -> 37.5% -> 33.34%` floor).
-/// Outer-ring buyers scale by `outer_fee_bps / 10_000`, capped at `100%`.
-fn compute_delivery_deposit(
-    rider_base_fee: i128,
-    buyer_index: u32,
-    in_outer_ring: bool,
-    outer_fee_bps: u32,
-) -> Result<i128, StashError> {
-    let denom = (buyer_index as i128)
-        .checked_add(3)
-        .ok_or(StashError::MathOverflow)?;
-    let raw_core_bps = (30_000i128
-        .checked_add(denom - 1)
-        .ok_or(StashError::MathOverflow)?)
-        / denom;
-    let core_bps = if raw_core_bps < MIN_DEPOSIT_BPS {
-        MIN_DEPOSIT_BPS
-    } else {
-        raw_core_bps
-    };
-
-    let deposit_bps = if in_outer_ring {
-        let scaled = core_bps
-            .checked_mul(outer_fee_bps as i128)
-            .ok_or(StashError::MathOverflow)?
-            .checked_add(BPS_DENOMINATOR - 1)
-            .ok_or(StashError::MathOverflow)?
-            / BPS_DENOMINATOR;
-        if scaled > BPS_DENOMINATOR {
-            BPS_DENOMINATOR
-        } else {
-            scaled
-        }
-    } else {
-        core_bps
-    };
-
-    let deposit = rider_base_fee
-        .checked_mul(deposit_bps)
-        .ok_or(StashError::MathOverflow)?
-        .checked_add(BPS_DENOMINATOR - 1)
-        .ok_or(StashError::MathOverflow)?
-        / BPS_DENOMINATOR;
-
-    if deposit > rider_base_fee {
-        Ok(rider_base_fee)
-    } else {
-        Ok(deposit)
-    }
-}
-
-/// Computes a buyer's exact finalized `actual_delivery_fee` in O(1) without any loops.
-/// Distributes integer-division remainder dust (+1 stroop to buyers `0..remainder`)
-/// so `sum(actual_delivery_fee) == rider_base_fee` deterministically for any N.
-fn compute_actual_delivery_fee(
-    stash: &StashAgreement,
-    leg: &BuyerLeg,
-) -> Result<i128, StashError> {
-    if stash.buyer_count == 0 || stash.total_weight == 0 {
-        return Err(StashError::InsufficientDeliveryPool);
-    }
-
-    let total_weight = stash.total_weight as i128;
-    let outer_weight = stash.to_zone.outer_fee_bps as i128;
-    let core_count = (stash.buyer_count - stash.outer_count) as i128;
-    let outer_count = stash.outer_count as i128;
-
-    let core_floor = stash
-        .rider_base_fee
-        .checked_mul(BPS_DENOMINATOR)
-        .ok_or(StashError::MathOverflow)?
-        / total_weight;
-    let outer_floor = stash
-        .rider_base_fee
-        .checked_mul(outer_weight)
-        .ok_or(StashError::MathOverflow)?
-        / total_weight;
-
-    let allocated = core_count
-        .checked_mul(core_floor)
-        .ok_or(StashError::MathOverflow)?
-        .checked_add(
-            outer_count
-                .checked_mul(outer_floor)
-                .ok_or(StashError::MathOverflow)?,
-        )
-        .ok_or(StashError::MathOverflow)?;
-
-    let remainder = stash
-        .rider_base_fee
-        .checked_sub(allocated)
-        .ok_or(StashError::MathOverflow)?;
-
-    let base = if leg.in_outer_ring {
-        outer_floor
-    } else {
-        core_floor
-    };
-    let dust = if (leg.index as i128) < remainder { 1 } else { 0 };
-    let fee = base.checked_add(dust).ok_or(StashError::MathOverflow)?;
-
-    if fee > leg.delivery_deposit {
-        return Err(StashError::DeliveryFeeExceedsDeposit);
-    }
-    Ok(fee)
-}
-
-/// Populates lazy `actual_delivery_fee` on a `BuyerLeg` for read views once locked.
-fn resolve_buyer_leg(stash: &StashAgreement, mut leg: BuyerLeg) -> Result<BuyerLeg, StashError> {
-    match stash.status {
-        StashStatus::Locked | StashStatus::Completed | StashStatus::PartiallySettled => {
-            leg.actual_delivery_fee = compute_actual_delivery_fee(stash, &leg)?;
-        }
-        StashStatus::Cancelled => {
-            if stash.total_weight > 0 && stash.total_delivery_deposited >= stash.rider_base_fee {
-                leg.actual_delivery_fee = compute_actual_delivery_fee(stash, &leg)?;
-            }
-        }
-        StashStatus::Pooling => {}
-    }
-    Ok(leg)
-}
-
-fn load_stash(env: &Env, stash_id: u64) -> Result<StashAgreement, StashError> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Stash(stash_id))
-        .ok_or(StashError::StashNotFound)
-}
-
-fn save_stash(env: &Env, stash: &StashAgreement) {
-    env.storage()
-        .persistent()
-        .set(&DataKey::Stash(stash.id), stash);
-}
-
-fn load_buyer_leg(env: &Env, stash_id: u64, buyer: &Address) -> Result<BuyerLeg, StashError> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::BuyerLeg(stash_id, buyer.clone()))
-        .ok_or(StashError::BuyerNotFound)
-}
-
-fn save_buyer_leg(env: &Env, stash_id: u64, leg: &BuyerLeg) {
-    env.storage()
-        .persistent()
-        .set(&DataKey::BuyerLeg(stash_id, leg.buyer.clone()), leg);
-}
-
 /// Marks a buyer leg as released in O(1), completes the Stash when
 /// `released_count == buyer_count`, persists state, and atomically transfers
 /// `goods_amount` to `supplier` and `actual_delivery_fee` split between `rider`
@@ -865,92 +722,4 @@ fn settle_buyer_delivery_leg(
     }
 
     Ok(total_released)
-}
-
-fn compute_passkey_challenge(
-    env: &Env,
-    stash_id: u64,
-    buyer: &Address,
-    nonce: u64,
-) -> BytesN<32> {
-    let mut preimage = Bytes::new(env);
-    preimage.append(&env.current_contract_address().to_xdr(env));
-    preimage.extend_from_slice(&stash_id.to_be_bytes());
-    preimage.append(&buyer.to_xdr(env));
-    preimage.extend_from_slice(&nonce.to_be_bytes());
-    env.crypto().sha256(&preimage).into()
-}
-
-/// Encodes 32 raw bytes into 43 unpadded RFC 4648 §5 base64url ASCII bytes.
-fn base64url_encode_32(input: &[u8; 32]) -> [u8; 43] {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = [0u8; 43];
-    let mut i = 0;
-    while i < 10 {
-        let b0 = input[3 * i];
-        let b1 = input[3 * i + 1];
-        let b2 = input[3 * i + 2];
-        out[4 * i] = TABLE[(b0 >> 2) as usize];
-        out[4 * i + 1] = TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize];
-        out[4 * i + 2] = TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize];
-        out[4 * i + 3] = TABLE[(b2 & 0x3f) as usize];
-        i += 1;
-    }
-    let b0 = input[30];
-    let b1 = input[31];
-    out[40] = TABLE[(b0 >> 2) as usize];
-    out[41] = TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize];
-    out[42] = TABLE[((b1 & 0x0f) << 2) as usize];
-    out
-}
-
-/// Checks whether `client_data_json` contains `"challenge":"<43-byte-b64url>"`.
-fn client_data_contains_challenge(client_data_json: &Bytes, b64_challenge: &[u8; 43]) -> bool {
-    const PREFIX: &[u8; 13] = b"\"challenge\":\"";
-    let mut needle = [0u8; 57];
-    let mut k = 0;
-    while k < 13 {
-        needle[k] = PREFIX[k];
-        k += 1;
-    }
-    while k < 56 {
-        needle[k] = b64_challenge[k - 13];
-        k += 1;
-    }
-    needle[56] = b'"';
-
-    let hay_len = client_data_json.len();
-    if hay_len < 57 {
-        return false;
-    }
-
-    let max_start = hay_len - 57;
-    let mut start = 0u32;
-    while start <= max_start {
-        let mut matched = true;
-        let mut j = 0u32;
-        while j < 57 {
-            if client_data_json.get(start + j) != Some(needle[j as usize]) {
-                matched = false;
-                break;
-            }
-            j += 1;
-        }
-        if matched {
-            return true;
-        }
-        start += 1;
-    }
-    false
-}
-
-/// Transitions the Stash to `Locked` in strictly O(1) time (zero loops).
-/// Per-buyer `actual_delivery_fee` values are computed lazily in O(1) from
-/// `(rider_base_fee, buyer_count, outer_count, total_weight, leg.index)`.
-fn finalize_lock(stash: &mut StashAgreement) -> Result<(), StashError> {
-    if stash.buyer_count == 0 || stash.total_weight == 0 {
-        return Err(StashError::InsufficientDeliveryPool);
-    }
-    stash.status = StashStatus::Locked;
-    Ok(())
 }

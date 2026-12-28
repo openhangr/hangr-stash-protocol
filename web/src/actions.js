@@ -1,0 +1,957 @@
+import { CONFIG, shortAddr } from './config.js';
+import {
+  attestBuyerDelivery,
+  attestBuyerDeliveryPasskey,
+  attestOriginHandover,
+  claimRefund,
+  claimSavings,
+  createEphemeralAccount,
+  createStash,
+  formatTusdc,
+  getAccountXlmBalance,
+  getPasskeyChallenge,
+  getStash,
+  getStashCount,
+  getTokenBalance,
+  joinAndFund,
+  lockStash,
+  mergeEphemeralAccount,
+  mintTestUsdc,
+  parseTusdc,
+  quoteDeliveryDeposit,
+  releaseBuyerDelivery,
+  transferTestUsdc,
+} from './soroban.js';
+import {
+  getStoredPasskey,
+  registerPasskey,
+  signDeliveryChallenge,
+} from './passkey.js';
+import { getSamplePinsForZone } from './presets.js';
+import { buildDefaultCreateForm } from './components/createStash.js';
+import {
+  appendSpendingEvent,
+  clearEphemeralWalletsForParents,
+  clearSandbox,
+  connectFreighter,
+  createEphemeralWalletRecord,
+  findEphemeralWalletByAddress,
+  getEphemeralSigner,
+  getEphemeralWallet,
+  markEphemeralWalletSwept,
+  saveEphemeralWallet,
+  setupSandboxActors,
+} from './wallet.js';
+import {
+  MINT_AMOUNT_STROOPS,
+  cacheStashSummary,
+  cleanLabel,
+  friendlyStatus,
+  getActiveSigner,
+  listAllEphemeralRecords,
+  requestRender,
+  resolveBuyerSigner,
+  state,
+} from './state.js';
+
+export function pushTxLog(entry) {
+  state.txLog.unshift({
+    id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    ...entry,
+  });
+  if (state.txLog.length > 20) state.txLog.length = 20;
+  requestRender();
+}
+
+async function prefetchOtherSummaries(count, skipId) {
+  const ids = [];
+  for (let i = count; i >= Math.max(1, count - 12); i--) {
+    if (i !== skipId && !state.stashSummaries[i]) ids.push(i);
+  }
+  if (!ids.length) return;
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const s = await getStash(id);
+        cacheStashSummary(s);
+      } catch {
+        // ignore individual read failures
+      }
+    })
+  );
+  requestRender();
+}
+
+export async function refreshActiveBalance() {
+  const signer = getActiveSigner();
+  if (!signer?.publicKey) {
+    state.activeBalance = null;
+    requestRender();
+    return;
+  }
+  try {
+    state.activeBalance = await getTokenBalance(signer.publicKey);
+  } catch {
+    state.activeBalance = null;
+  }
+  requestRender();
+  if (state.activeTab === 'wallets') {
+    refreshWalletBalances();
+  }
+}
+
+export async function refreshWalletBalances() {
+  const signer = getActiveSigner();
+  const ephemerals = listAllEphemeralRecords();
+  const addresses = new Set();
+  if (signer?.publicKey) addresses.add(signer.publicKey);
+  for (const eph of ephemerals) {
+    if (eph.publicKey) addresses.add(eph.publicKey);
+  }
+  if (addresses.size === 0) {
+    state.walletBalances.loading = false;
+    requestRender();
+    return;
+  }
+
+  state.walletBalances.loading = true;
+  requestRender();
+
+  try {
+    const entries = await Promise.all(
+      Array.from(addresses).map(async (addr) => {
+        const [tusdc, xlmInfo] = await Promise.all([
+          getTokenBalance(addr).catch(() => null),
+          getAccountXlmBalance(addr),
+        ]);
+        return [
+          addr,
+          {
+            tusdc,
+            xlm: xlmInfo.xlm,
+            exists: xlmInfo.exists,
+            numSponsored: xlmInfo.numSponsored,
+            numSponsoring: xlmInfo.numSponsoring,
+          },
+        ];
+      })
+    );
+
+    const nextMap = { ...state.walletBalances.byAddress };
+    for (const [addr, info] of entries) {
+      nextMap[addr] = info;
+    }
+    state.walletBalances.byAddress = nextMap;
+    state.walletBalances.lastUpdated = Date.now();
+
+    if (
+      signer?.publicKey &&
+      nextMap[signer.publicKey]?.tusdc !== null &&
+      nextMap[signer.publicKey]?.tusdc !== undefined
+    ) {
+      state.activeBalance = nextMap[signer.publicKey].tusdc;
+    }
+  } finally {
+    state.walletBalances.loading = false;
+    requestRender();
+  }
+}
+
+export async function loadStashData(stashId = state.selectedStashId) {
+  state.loadingStash = true;
+  state.error = null;
+  requestRender();
+  try {
+    const [count, contractBal] = await Promise.all([
+      getStashCount(),
+      getTokenBalance(CONFIG.stashContractId),
+    ]);
+    state.stashCount = count;
+    state.contractBalance = contractBal;
+
+    if (count > 0) {
+      const targetId = Math.min(Math.max(1, stashId), count);
+      state.selectedStashId = targetId;
+      state.stash = await getStash(targetId);
+      cacheStashSummary(state.stash);
+
+      const corePin = getSamplePinsForZone(state.stash.to_zone)[0];
+      state.geo = {
+        lat_e6: corePin.lat_e6,
+        lon_e6: corePin.lon_e6,
+        quoteLoading: false,
+        quoteStroops: null,
+        quoteError: null,
+      };
+      prefetchOtherSummaries(count, targetId);
+    } else {
+      state.stash = null;
+    }
+  } catch (err) {
+    state.error = `Could not load Stash: ${err.message || err}`;
+  } finally {
+    state.loadingStash = false;
+    requestRender();
+    if (state.stash?.status === 'Pooling') {
+      fetchLiveGeoQuote(state.geo.lat_e6, state.geo.lon_e6);
+    }
+  }
+}
+
+async function fetchLiveGeoQuote(latE6, lonE6) {
+  if (!state.stash || state.stash.status !== 'Pooling') return;
+  const seq = ++state.geoQuoteSeq;
+  state.geo.quoteLoading = true;
+  state.geo.quoteError = null;
+  requestRender();
+  try {
+    const stroops = await quoteDeliveryDeposit(state.stash.id, latE6, lonE6);
+    if (seq !== state.geoQuoteSeq) return;
+    state.geo.quoteStroops = stroops;
+    state.geo.quoteError = null;
+  } catch (err) {
+    if (seq !== state.geoQuoteSeq) return;
+    state.geo.quoteStroops = null;
+    state.geo.quoteError = err.message || String(err);
+  } finally {
+    if (seq === state.geoQuoteSeq) {
+      state.geo.quoteLoading = false;
+      requestRender();
+    }
+  }
+}
+
+export function handleGeoPick(latE6, lonE6) {
+  state.geo.lat_e6 = latE6;
+  state.geo.lon_e6 = lonE6;
+  state.geo.quoteStroops = null;
+  state.geo.quoteError = null;
+  requestRender();
+  if (state.stash?.status === 'Pooling') {
+    fetchLiveGeoQuote(latE6, lonE6);
+  }
+}
+
+export async function handleSetupSandbox() {
+  state.error = null;
+  state.notice = 'Preparing 6 demo accounts (0/6)…';
+  state.busyLabel = 'Setting up demo accounts…';
+  requestRender();
+  try {
+    state.sandbox = await setupSandboxActors((done, total, label) => {
+      state.notice = `Preparing demo accounts (${done}/${total}) — ${label} ready`;
+      requestRender();
+    });
+    state.createForm.supplier = state.sandbox.actors.supplier.publicKey;
+    state.createForm.rider = state.sandbox.actors.rider.publicKey;
+    state.createForm.distributor = state.sandbox.actors.distributor.publicKey;
+    state.notice = 'Demo accounts ready. Switch roles or add $1,000 TUSDC from the top-right account menu.';
+    state.showAccountMenu = true;
+    await refreshActiveBalance();
+  } catch (err) {
+    state.error = err.message || String(err);
+    state.notice = null;
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export function handleResetSandbox() {
+  if (state.sandbox?.actors) {
+    const parentKeys = Object.values(state.sandbox.actors)
+      .map((a) => a?.publicKey)
+      .filter(Boolean);
+    clearEphemeralWalletsForParents(parentKeys);
+  }
+  clearSandbox();
+  state.sandbox = null;
+  state.activeBalance = null;
+  state.createForm = buildDefaultCreateForm(state.createForm.presetId, null);
+  state.showAccountMenu = false;
+  state.notice = 'Demo accounts cleared.';
+  requestRender();
+}
+
+export async function handleConnectFreighter() {
+  state.error = null;
+  state.busyLabel = 'Connecting Varial…';
+  requestRender();
+  try {
+    state.freighterAddress = await connectFreighter();
+    state.notice = `Connected Varial (${shortAddr(state.freighterAddress)})`;
+    await refreshActiveBalance();
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleMintTusdc() {
+  const signer = getActiveSigner();
+  if (!signer) {
+    state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
+    requestRender();
+    return;
+  }
+  state.error = null;
+  state.busyLabel = 'Minting $1,000 TUSDC…';
+  requestRender();
+  try {
+    const res = await mintTestUsdc(signer.publicKey, MINT_AMOUNT_STROOPS, signer);
+    pushTxLog({ action: 'Minted $1,000 TUSDC', actor: signer.label, status: 'SUCCESS', hash: res.hash });
+    appendSpendingEvent({
+      walletType: 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: '+$1,000.00',
+      label: 'Testnet faucet mint',
+      actor: signer.label,
+      address: signer.publicKey,
+      parentPublicKey: signer.publicKey,
+      hash: res.hash,
+    });
+    state.notice = `Added $1,000.00 TUSDC to ${cleanLabel(signer.label, 'account')}.`;
+    await refreshActiveBalance();
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleCreateStashSubmit(formValues) {
+  const signer = getActiveSigner();
+  if (!signer) {
+    state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
+    requestRender();
+    return;
+  }
+  state.createForm = formValues;
+  state.error = null;
+  state.notice = null;
+  state.busyLabel = 'Creating Stash…';
+  requestRender();
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const poolingOffset = Math.max(30, Number(formValues.pooling_offset_sec));
+    const deliveryOffset = Math.max(poolingOffset + 30, Number(formValues.delivery_offset_sec));
+    const graceOffset = Math.max(deliveryOffset, Number(formValues.grace_offset_sec));
+
+    const toLatE6 = Math.round(Number(formValues.to_lat) * 1e6);
+    const toLonE6 = Math.round(Number(formValues.to_lon) * 1e6);
+    const fromLatE6 = Math.round(Number(formValues.from_lat) * 1e6);
+    const fromLonE6 = Math.round(Number(formValues.from_lon) * 1e6);
+
+    const params = {
+      scope: formValues.scope,
+      token: CONFIG.tokenContractId,
+      from_zone: {
+        lat_e6: fromLatE6,
+        lon_e6: fromLonE6,
+        core_radius_m: Number(formValues.from_core_m),
+        outer_radius_m: Number(formValues.from_outer_m),
+        outer_fee_bps: Number(formValues.outer_fee_bps),
+      },
+      to_zone: {
+        lat_e6: toLatE6,
+        lon_e6: toLonE6,
+        core_radius_m: Number(formValues.to_core_m),
+        outer_radius_m: Number(formValues.to_outer_m),
+        outer_fee_bps: Number(formValues.outer_fee_bps),
+      },
+      supplier: formValues.supplier,
+      rider: formValues.rider,
+      distributor: formValues.distributor,
+      distributor_bps: Number(formValues.distributor_bps),
+      rider_base_fee: parseTusdc(formValues.rider_base_fee_tusdc),
+      max_buyers: Number(formValues.max_buyers),
+      pooling_deadline: nowSec + poolingOffset,
+      delivery_deadline: nowSec + deliveryOffset,
+      grace_deadline: nowSec + graceOffset,
+    };
+
+    const res = await createStash(params, signer);
+    pushTxLog({ action: `Created Stash #${res.stashId}`, actor: signer.label, status: 'SUCCESS', hash: res.hash });
+    state.activeTab = 'chat';
+    state.notice = `Stash #${res.stashId} is open. Click anywhere on the map to pick a drop-off spot and join.`;
+    await loadStashData(res.stashId);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleJoinStashSubmit() {
+  const parentSigner = getActiveSigner();
+  if (!parentSigner || !state.stash) {
+    state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
+    requestRender();
+    return;
+  }
+  state.error = null;
+  state.notice = null;
+
+  let goodsAmount;
+  try {
+    goodsAmount = parseTusdc(state.joinForm.goodsAmountTusdc);
+    if (goodsAmount <= 0n) throw new Error('Order amount must be greater than $0.');
+  } catch (err) {
+    state.error = err.message || String(err);
+    requestRender();
+    return;
+  }
+
+  const useEphemeral = Boolean(state.joinForm.useEphemeralWallet);
+  let buyerSigner = parentSigner;
+  let buyerAddress = parentSigner.publicKey;
+  let ephemeralRecord = null;
+
+  try {
+    if (useEphemeral) {
+      const quotedDeposit =
+        state.geo.quoteStroops !== null
+          ? state.geo.quoteStroops
+          : await quoteDeliveryDeposit(state.stash.id, state.geo.lat_e6, state.geo.lon_e6);
+      const totalDeposit = goodsAmount + quotedDeposit;
+
+      const existing = getEphemeralWallet(state.stash.id, parentSigner.publicKey);
+      if (existing && existing.status === 'active' && existing.secret) {
+        ephemeralRecord = existing;
+        const currentBal = await getTokenBalance(ephemeralRecord.publicKey);
+        if (currentBal < totalDeposit) {
+          const shortfall = totalDeposit - currentBal;
+          state.busyLabel = 'Funding ephemeral wallet…';
+          requestRender();
+          const fundRes = await transferTestUsdc(
+            parentSigner.publicKey,
+            ephemeralRecord.publicKey,
+            shortfall,
+            parentSigner
+          );
+          ephemeralRecord.fundTx = fundRes.hash;
+          saveEphemeralWallet(ephemeralRecord);
+          pushTxLog({
+            action: `Topped up ephemeral wallet (+$${formatTusdc(shortfall)} TUSDC)`,
+            actor: parentSigner.label,
+            status: 'SUCCESS',
+            hash: fundRes.hash,
+          });
+          appendSpendingEvent({
+            walletType: 'non-custodial',
+            direction: 'transfer',
+            asset: 'TUSDC',
+            amountDisplay: `⇄ $${formatTusdc(shortfall)}`,
+            label: 'Topped up ephemeral wallet',
+            actor: parentSigner.label,
+            address: parentSigner.publicKey,
+            parentPublicKey: parentSigner.publicKey,
+            stashId: state.stash.id,
+            hash: fundRes.hash,
+          });
+        }
+      } else {
+        ephemeralRecord = createEphemeralWalletRecord(
+          state.stash.id,
+          parentSigner.publicKey,
+          parentSigner.label
+        );
+        const ephSignerForSponsor = getEphemeralSigner(ephemeralRecord);
+        state.busyLabel = 'Creating sponsored ephemeral wallet (1/3)…';
+        requestRender();
+        const createRes = await createEphemeralAccount(
+          ephemeralRecord.publicKey,
+          '0.5',
+          parentSigner,
+          ephSignerForSponsor
+        );
+        ephemeralRecord.createTx = createRes.hash;
+        saveEphemeralWallet(ephemeralRecord);
+        pushTxLog({
+          action: `Created sponsored ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)} (0.5 XLM fees + sponsored reserve)`,
+          actor: parentSigner.label,
+          status: 'SUCCESS',
+          hash: createRes.hash,
+        });
+        appendSpendingEvent({
+          walletType: 'non-custodial',
+          direction: 'transfer',
+          asset: 'XLM',
+          amountDisplay: '⇄ 0.50 XLM',
+          label: 'Funded ephemeral fees + sponsored reserve',
+          actor: parentSigner.label,
+          address: ephemeralRecord.publicKey,
+          parentPublicKey: parentSigner.publicKey,
+          stashId: state.stash.id,
+          hash: createRes.hash,
+        });
+
+        state.busyLabel = 'Funding ephemeral wallet (2/3)…';
+        requestRender();
+        const fundRes = await transferTestUsdc(
+          parentSigner.publicKey,
+          ephemeralRecord.publicKey,
+          totalDeposit,
+          parentSigner
+        );
+        ephemeralRecord.fundTx = fundRes.hash;
+        saveEphemeralWallet(ephemeralRecord);
+        pushTxLog({
+          action: `Funded ephemeral wallet ($${formatTusdc(totalDeposit)} TUSDC)`,
+          actor: parentSigner.label,
+          status: 'SUCCESS',
+          hash: fundRes.hash,
+        });
+        appendSpendingEvent({
+          walletType: 'non-custodial',
+          direction: 'transfer',
+          asset: 'TUSDC',
+          amountDisplay: `⇄ $${formatTusdc(totalDeposit)}`,
+          label: 'Funded ephemeral wallet',
+          actor: parentSigner.label,
+          address: ephemeralRecord.publicKey,
+          parentPublicKey: parentSigner.publicKey,
+          stashId: state.stash.id,
+          hash: fundRes.hash,
+        });
+      }
+
+      buyerSigner = getEphemeralSigner(ephemeralRecord);
+      buyerAddress = ephemeralRecord.publicKey;
+    }
+
+    let passkeyPkBytes = null;
+    if (state.joinForm.registerPasskey) {
+      state.busyLabel = 'Waiting for Passkey…';
+      requestRender();
+      const pk = await registerPasskey({
+        stashId: state.stash.id,
+        buyerAddress,
+        displayName: parentSigner.label,
+      });
+      passkeyPkBytes = pk.pubkey65Bytes;
+    }
+
+    state.busyLabel = useEphemeral ? 'Joining Stash via ephemeral wallet (3/3)…' : 'Joining Stash…';
+    requestRender();
+    const res = await joinAndFund(
+      {
+        stashId: state.stash.id,
+        buyer: buyerAddress,
+        latE6: state.geo.lat_e6,
+        lonE6: state.geo.lon_e6,
+        goodsAmount,
+        passkeyPkBytes,
+      },
+      buyerSigner
+    );
+    const joinDepositEst = goodsAmount + (state.geo.quoteStroops ?? 0n);
+    pushTxLog({
+      action: `Joined Stash #${state.stash.id}${useEphemeral ? ` via ephemeral ${shortAddr(buyerAddress)}` : ''}${passkeyPkBytes ? ' (+Passkey)' : ''}`,
+      actor: parentSigner.label,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: useEphemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `-$${formatTusdc(joinDepositEst)}`,
+      label: `Escrow deposit (goods + freight)`,
+      actor: parentSigner.label,
+      address: buyerAddress,
+      parentPublicKey: parentSigner.publicKey,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+    const ephNote = useEphemeral
+      ? ` Ephemeral wallet ${shortAddr(buyerAddress)} will auto-sign and merge back when settled.`
+      : '';
+    state.notice =
+      res.status === 'Locked'
+        ? `${cleanLabel(parentSigner.label, 'Buyer')} joined — Stash auto-locked! Savings are ready to claim.${ephNote}`
+        : `${cleanLabel(parentSigner.label, 'Buyer')} joined Stash #${state.stash.id}.${ephNote}`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+async function sweepAndMergeEphemeral(ephemeralRecord) {
+  if (!ephemeralRecord || ephemeralRecord.status !== 'active' || !ephemeralRecord.secret) {
+    return null;
+  }
+  const ephSigner = getEphemeralSigner(ephemeralRecord);
+  if (!ephSigner) return null;
+
+  let sweepTx = null;
+  let sweptTusdc = 0n;
+  const bal = await getTokenBalance(ephemeralRecord.publicKey);
+  if (bal > 0n) {
+    state.busyLabel = `Sweeping $${formatTusdc(bal)} TUSDC to main wallet…`;
+    requestRender();
+    const sweepRes = await transferTestUsdc(
+      ephemeralRecord.publicKey,
+      ephemeralRecord.parentPublicKey,
+      bal,
+      ephSigner
+    );
+    sweepTx = sweepRes.hash;
+    sweptTusdc = bal;
+    pushTxLog({
+      action: `Swept $${formatTusdc(bal)} TUSDC from ephemeral wallet`,
+      actor: ephemeralRecord.parentLabel,
+      status: 'SUCCESS',
+      hash: sweepTx,
+    });
+    appendSpendingEvent({
+      walletType: 'ephemeral',
+      direction: 'transfer',
+      asset: 'TUSDC',
+      amountDisplay: `⇄ $${formatTusdc(bal)}`,
+      label: 'Swept back to non-custodial',
+      actor: ephemeralRecord.parentLabel,
+      address: ephemeralRecord.publicKey,
+      parentPublicKey: ephemeralRecord.parentPublicKey,
+      stashId: ephemeralRecord.stashId,
+      hash: sweepTx,
+    });
+  }
+
+  state.busyLabel = 'Merging & closing ephemeral wallet…';
+  requestRender();
+  const mergeRes = await mergeEphemeralAccount(ephemeralRecord.parentPublicKey, ephSigner);
+  markEphemeralWalletSwept(ephemeralRecord.stashId, ephemeralRecord.parentPublicKey, {
+    sweepTx,
+    mergeTx: mergeRes.hash,
+    sweptTusdc: sweptTusdc.toString(),
+  });
+  pushTxLog({
+    action: `Merged & closed ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)} (XLM reclaimed)`,
+    actor: ephemeralRecord.parentLabel,
+    status: 'SUCCESS',
+    hash: mergeRes.hash,
+  });
+  appendSpendingEvent({
+    walletType: 'non-custodial',
+    direction: 'in',
+    asset: 'XLM',
+    amountDisplay: '+XLM reclaimed',
+    label: 'Merged & closed ephemeral wallet',
+    actor: ephemeralRecord.parentLabel,
+    address: ephemeralRecord.publicKey,
+    parentPublicKey: ephemeralRecord.parentPublicKey,
+    stashId: ephemeralRecord.stashId,
+    hash: mergeRes.hash,
+  });
+  return { sweepTx, mergeTx: mergeRes.hash, sweptTusdc };
+}
+
+async function maybeAutoSweepEphemeral(stashId, buyerAddress) {
+  const eph = findEphemeralWalletByAddress(buyerAddress);
+  if (!eph || eph.status !== 'active' || !eph.secret) return null;
+  const fresh = await getStash(stashId);
+  const leg = fresh?.buyers?.find((b) => b.buyer === buyerAddress);
+  if (!leg) return null;
+
+  const unclaimedSavings =
+    !leg.savings_claimed &&
+    leg.actual_delivery_fee > 0n &&
+    leg.delivery_deposit > leg.actual_delivery_fee
+      ? leg.delivery_deposit - leg.actual_delivery_fee
+      : 0n;
+
+  const isTerminal = (leg.delivery_released && unclaimedSavings === 0n) || leg.refunded;
+  if (!isTerminal) return null;
+  return sweepAndMergeEphemeral(eph);
+}
+
+export async function handleManualSweepEphemeral(stashId) {
+  const activeSigner = getActiveSigner();
+  if (!activeSigner) return;
+  const eph = getEphemeralWallet(stashId, activeSigner.publicKey);
+  if (!eph || eph.status !== 'active') return;
+  state.error = null;
+  try {
+    const res = await sweepAndMergeEphemeral(eph);
+    if (res) {
+      state.notice = `Ephemeral wallet ${shortAddr(eph.publicKey)} swept${res.sweptTusdc > 0n ? ` ($${formatTusdc(res.sweptTusdc)} TUSDC)` : ''} & merged back to your main wallet.`;
+    }
+    await Promise.all([loadStashData(stashId), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleLockStash() {
+  const signer = getActiveSigner();
+  if (!signer || !state.stash) return;
+  state.error = null;
+  state.busyLabel = 'Locking Stash…';
+  requestRender();
+  try {
+    const res = await lockStash(state.stash.id, signer);
+    pushTxLog({ action: `Locked Stash #${state.stash.id}`, actor: signer.label, status: 'SUCCESS', hash: res.hash });
+    state.notice = `Stash #${state.stash.id} is now ${friendlyStatus(res.status)}.`;
+    await loadStashData(state.stash.id);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleClaimSavings(buyerAddress) {
+  const { signer, ephemeral, displayActor } = resolveBuyerSigner(buyerAddress);
+  if (!signer || !state.stash) return;
+  state.error = null;
+  state.busyLabel = ephemeral ? 'Claiming savings (auto-signing)…' : 'Claiming savings…';
+  requestRender();
+  try {
+    const res = await claimSavings(state.stash.id, buyerAddress, signer);
+    pushTxLog({
+      action: `Claimed $${formatTusdc(res.refundedStroops)} savings`,
+      actor: displayActor,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: `+$${formatTusdc(res.refundedStroops)}`,
+      label: 'Freight savings refunded',
+      actor: displayActor,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+    let sweepNote = '';
+    if (ephemeral) {
+      const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
+      if (swept) {
+        sweepNote = ` Ephemeral wallet swept & merged back to your main wallet.`;
+      }
+    }
+    state.notice = `Refunded $${formatTusdc(res.refundedStroops)} TUSDC in delivery savings.${sweepNote}`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleAttestOriginHandover() {
+  const signer = getActiveSigner();
+  if (!signer || !state.stash) return;
+  state.error = null;
+  state.busyLabel = 'Confirming pickup…';
+  requestRender();
+  try {
+    const res = await attestOriginHandover(state.stash.id, signer);
+    pushTxLog({ action: `Confirmed pickup (#${state.stash.id})`, actor: signer.label, status: 'SUCCESS', hash: res.hash });
+    state.notice = 'Pickup confirmed (no funds released). Buyers can now confirm delivery to release goods & freight.';
+    await loadStashData(state.stash.id);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleAttestBuyerDelivery(buyerAddress) {
+  const { signer, ephemeral, displayActor } = resolveBuyerSigner(buyerAddress);
+  if (!signer || !state.stash) return;
+  state.error = null;
+  state.busyLabel = ephemeral
+    ? 'Confirming delivery (auto-signing)…'
+    : 'Confirming delivery & releasing funds…';
+  requestRender();
+  try {
+    const res = await attestBuyerDelivery(state.stash.id, buyerAddress, signer);
+    pushTxLog({
+      action: `Confirmed delivery & released $${formatTusdc(res.releasedStroops)} (goods + freight, #${state.stash.id})`,
+      actor: displayActor,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `$${formatTusdc(res.releasedStroops)}`,
+      label: 'Delivery confirmed · escrow settled',
+      actor: displayActor,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+    let sweepNote = '';
+    if (ephemeral) {
+      const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
+      if (swept) {
+        sweepNote = ` Ephemeral wallet swept & merged back to your main wallet.`;
+      }
+    }
+    state.notice = `Delivery confirmed & $${formatTusdc(res.releasedStroops)} TUSDC automatically released to Supplier, Rider & Distributor.${sweepNote}`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleAttestBuyerDeliveryPasskey(buyerAddress) {
+  const { signer: resolvedSigner, ephemeral, displayActor } = resolveBuyerSigner(buyerAddress);
+  const signer = resolvedSigner || getActiveSigner();
+  if (!signer || !state.stash) return;
+  const stored = getStoredPasskey(state.stash.id, buyerAddress);
+  if (!stored?.credentialId) {
+    state.error = 'No local passkey stored in this browser for this account.';
+    requestRender();
+    return;
+  }
+  state.error = null;
+  state.busyLabel = 'Waiting for Passkey…';
+  requestRender();
+  try {
+    const nonce = BigInt(Date.now());
+    const challenge32 = await getPasskeyChallenge(state.stash.id, buyerAddress, nonce);
+    const { authenticatorData, clientDataJson, signature64 } = await signDeliveryChallenge(
+      stored.credentialId,
+      challenge32
+    );
+    state.busyLabel = 'Verifying secp256r1 & releasing funds…';
+    requestRender();
+    const res = await attestBuyerDeliveryPasskey(
+      {
+        stashId: state.stash.id,
+        buyer: buyerAddress,
+        nonce,
+        authenticatorData,
+        clientDataJson,
+        signature64,
+      },
+      signer
+    );
+    pushTxLog({
+      action: `Passkey verified & released $${formatTusdc(res.releasedStroops)} (goods + freight, #${state.stash.id})`,
+      actor: displayActor || signer.label,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `$${formatTusdc(res.releasedStroops)}`,
+      label: 'Passkey delivery · escrow settled',
+      actor: displayActor || signer.label,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+    let sweepNote = '';
+    if (ephemeral) {
+      const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
+      if (swept) {
+        sweepNote = ` Ephemeral wallet swept & merged back to main wallet.`;
+      }
+    }
+    state.notice = `Delivery verified via WebAuthn P-256 passkey & $${formatTusdc(res.releasedStroops)} TUSDC automatically released to Supplier, Rider & Distributor!${sweepNote}`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleReleaseBuyerDelivery(buyerAddress) {
+  const signer = getActiveSigner();
+  if (!signer || !state.stash) return;
+  state.error = null;
+  state.busyLabel = 'Releasing delivery payout…';
+  requestRender();
+  try {
+    const res = await releaseBuyerDelivery(state.stash.id, buyerAddress, signer);
+    pushTxLog({
+      action: `Released $${formatTusdc(res.releasedStroops)} (goods + freight)`,
+      actor: signer.label,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    state.notice = `Paid $${formatTusdc(res.releasedStroops)} TUSDC to Supplier, Rider & Distributor.`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleClaimRefund(buyerAddress) {
+  const { signer, ephemeral, displayActor } = resolveBuyerSigner(buyerAddress);
+  if (!signer || !state.stash) return;
+  state.error = null;
+  state.busyLabel = ephemeral ? 'Claiming refund (auto-signing)…' : 'Claiming refund…';
+  requestRender();
+  try {
+    const res = await claimRefund(state.stash.id, buyerAddress, signer);
+    pushTxLog({
+      action: `Claimed $${formatTusdc(res.refundedStroops)} refund`,
+      actor: displayActor,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: ephemeral ? 'ephemeral' : 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: `+$${formatTusdc(res.refundedStroops)}`,
+      label: 'Stash refund claimed',
+      actor: displayActor,
+      address: buyerAddress,
+      parentPublicKey: ephemeral ? ephemeral.parentPublicKey : buyerAddress,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+    let sweepNote = '';
+    if (ephemeral) {
+      const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
+      if (swept) {
+        sweepNote = ` Ephemeral wallet swept & merged back to your main wallet.`;
+      }
+    }
+    state.notice = `Refunded $${formatTusdc(res.refundedStroops)} TUSDC.${sweepNote}`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
