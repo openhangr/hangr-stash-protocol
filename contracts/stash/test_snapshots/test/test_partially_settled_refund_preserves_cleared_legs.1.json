@@ -117,6 +117,7 @@
                 {
                   "i128": "1000"
                 },
+                "void",
                 "void"
               ]
             }
@@ -170,6 +171,7 @@
                 {
                   "i128": "1200"
                 },
+                "void",
                 "void"
               ]
             }
@@ -223,6 +225,7 @@
                 {
                   "i128": "800"
                 },
+                "void",
                 "void"
               ]
             }
@@ -604,6 +607,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "handover_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "in_outer_ring"
                     },
                     "val": {
@@ -737,6 +746,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "handover_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "in_outer_ring"
                     },
                     "val": {
@@ -867,6 +882,12 @@
                     "val": {
                       "i128": "800"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "handover_hash"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

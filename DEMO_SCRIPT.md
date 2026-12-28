@@ -1,43 +1,61 @@
-# Hangr Stash Protocol — Hackathon Demo Video Script (2m 30s)
+# Hangr Stash Protocol
 
-**Target**: Stellar Hacks: Full Orbit (DoraHacks)
-**Format**: Screen recording of the live Web UI (`http://localhost:5173` or GitHub Pages) + voiceover.
-**Prep before hitting record**:
-- Keep browser zoomed cleanly (100%–110%), dark theme crisp.
-- Have Stash #1 visible on initial load.
-- Pre-click "Setup 6 Testnet Actors" or do it live (takes ~5s) so Buyers 1–3 each have 1,000 TUSDC ready.
+**OpenHangr** is a community-led, map-first commerce network built for neighborhoods with fragmented logistics infrastructure. **Hangr Stash Protocol** is its trustless Stellar Soroban settlement layer—letting nearby buyers dynamically pool into shared delivery corridors, split freight costs in real time, and release funds progressively at each doorstep with zero admin keys and zero middleman custody.
 
 ---
 
-## 0:00 – 0:25 | The Problem & Live Proof (Market Fit + Working Product)
-- **Screen**: Landing view showing **Stash #1** loaded live from Stellar Testnet (`Completed`, `0.00 TUSDC` contract balance, Nairobi Gikomba → Kilimani).
-- **Voiceover**:
-  > "Small retailers and estate buyers across Kenya buy from the same wholesale hubs, yet each pays full individual delivery fees—and nobody trusts paying upfront before goods arrive.
-  > This is **Hangr Stash Protocol** on Stellar Soroban: a zero-admin, geo-fenced collective commerce escrow. Right now you're looking at Stash #1 live on Stellar Testnet—three buyers pooled an order from Gikomba to Kilimani, settled the supplier, rider, and distributor progressively, and drained the contract balance cleanly to zero."
+## The Problem
 
-## 0:25 – 0:50 | Create a Geo-Fenced Stash (Innovation)
-- **Screen**: Click **Create Stash** → click **CrossWard (Gikomba → Kilimani)** preset → show Core radius (`3 km`), Outer radius (`5 km`, `1.5×` fee), Rider Base Fee (`60 TUSDC`), Distributor split (`25%`), Max Buyers (`3`) → click **Create Stash on Testnet**.
-- **Voiceover**:
-  > "Anyone can open a Stash for a neighborhood, regional, or cross-border corridor. Notice there's no admin key anywhere—once created, not even Hangr can pause or touch funds. We define a concentric geo-fence: buyers in the Core ring pay 1× weight, while buyers in the Outer ring pay a 1.5× surcharge to help fill quorum without hurting core economics."
+E-commerce in emerging markets—especially across Africa—faces a structural last-mile cost problem. Platforms like **Jumia** attempted to replicate the centralized Amazon fulfillment model (warehouses, captive fleets, single-parcel drop-offs) in cities with fragmented addressing, sparse logistics infrastructure, and lower average order values—resulting in persistently unprofitable unit economics.
 
-## 0:50 – 1:30 | Dynamic Deposit Curve, Geo-Fence Quote & Auto-Lock
-- **Screen**:
-  - Click inside the SVG Geo-Map (Core → Outer → Outside fence) showing the live on-chain `quote_delivery_deposit` readout.
-  - Switch to **Buyer 1** (Core) → Join & Fund (`$400` goods + `$60` delivery deposit = `100%`).
-  - Switch to **Buyer 2** (Core) → check **"Register Device Passkey (WebAuthn P-256)"** → Touch ID prompt → Join & Fund (`$350` goods + `$45` delivery deposit = `75%`).
-  - Switch to **Buyer 3** (Outer ring) → Join & Fund (`$250` goods + `$54` delivery deposit) → Stash **auto-locks**.
-  - Click **Claim Savings** on Buyer 1 to show immediate on-chain refund of over-deposit.
-- **Voiceover**:
-  > "Instead of guessing final delivery costs, buyers see a dynamic deposit curve on-chain: 100% for the first buyer, 75% for the second, stepping down toward a 33% floor. Buyer 2 also binds their device's hardware passkey on-chain—no seed phrases needed to confirm delivery later. When Buyer 3 joins from the outer ring, the Stash auto-locks, finalizes exact weighted delivery fees, and every buyer immediately claims their savings surplus back."
+Meanwhile, informal community group-buying already happens over chat apps, but relies on manual M-Pesa/cash pooling with a single trusted coordinator who can disappear with funds or leave riders unpaid.
 
-## 1:30 – 2:05 | Progressive Settlement & Native Soroban WebAuthn Passkey
-- **Screen**:
-  - Switch to **Rider** → click **Attest Origin Handover** → click **Release Goods to Supplier** (permissionless) → watch escrow meter drop by `$1,000`.
-  - Switch to **Buyer 2** → click **Attest Delivery (Device Passkey)** → Touch ID prompt → Soroban verifies the raw P-256 signature on-chain via `secp256r1_verify` → click **Release Delivery Payout** → Rider & Distributor get paid Buyer 2's leg immediately while Buyers 1 & 3 are still pending.
-- **Voiceover**:
-  > "Now watch progressive settlement. When the rider picks up the parcels, they attest Origin Handover and anyone can trigger the permissionless release to pay the supplier right away. At drop-off, Buyer 2 taps Touch ID—our Soroban contract verifies the WebAuthn P-256 assertion natively on-chain using `secp256r1_verify`—and immediately pays the rider and distributor for that leg without blocking on other buyers."
+**Hangr Stash Protocol** solves both: instead of building expensive centralized depots, it uses **on-chain programmable escrow on Stellar** to merge spending across clusters of nearby buyers along a shared corridor—slashing per-buyer freight costs while eliminating counterparty risk.
 
-## 2:05 – 2:30 | Grace Window, Refund Safety & Closing (Code Quality)
-- **Screen**: Scroll to the **Lifecycle & Deadline Timeline Bar** (`Pooling → Locked → Grace Window → Hard Cutoff`), point out the `claim_refund` safety guarantee and the Transaction Log with live Stellar Lab links.
-- **Voiceover**:
-  > "If a rider runs late, a built-in grace window protects active deliveries from premature refunds; after the hard cutoff, unattested legs unlock automatic `claim_refund` into `PartiallySettled` while already-attested legs stay releasable. Every transaction is verifiable on Stellar Lab, backed by 17 Rust invariant tests and zero admin privileges. Persistent identity, ephemeral finance, open commerce—that's Hangr Stash Protocol."
+---
+
+## How It Works
+
+1. **Dynamic Corridor Clustering (Geo-Fenced Stashes)**  
+   A Supplier opens a corridor Stash (`CrossWard`, `CrossRegion`, or `CrossCountry`) with an on-chain destination geo-fence (**Core 1.0×** ring and **Outer 1.5×** ring, verified on-chain via fixed-point Haversine distance). Nearby buyers whose drop-off pins fall along the route coalesce into the same Stash; off-corridor pins are rejected on-chain (`OutsideGeoFence`).
+
+2. **Dynamic Freight Deposit Curve & O(1) Settlement**  
+   Early buyers deposit enough to guarantee the rider’s base fee (`100% → 75% → 60% → … → 33.34%` floor). As more neighbors join, each buyer’s finalized freight share drops. When the Stash locks, per-buyer shares and remainder dust are computed in **strictly O(1) time (zero loops)**—scaling cleanly to 60+ buyers per Stash—and early buyers immediately reclaim their freight savings via `claim_savings()`.
+
+3. **Zero-Custody Two-Stage Progressive Release**
+   - **Stage 1 (Pickup Confirmation):** The Rider confirms pickup from the Supplier (`attest_origin_handover`). **Zero funds are released at pickup**—neither the rider nor any intermediary can hold back cash.
+   - **Stage 2 (Per-Doorstep Receive & Pay):** Once pickup is confirmed, each buyer independently confirms doorstep receipt via their Stellar wallet or **native Soroban WebAuthn P-256 passkey** (`secp256r1_verify`). Confirmation atomically releases **that buyer’s goods payment to the Supplier** and **their freight share split between Rider (75%) and Distributor (25%)**. One buyer never blocks another.
+
+4. **CAP-33 Sponsored Ephemeral Session Wallets**  
+   To remove wallet-popup friction during group buying, buyers can join using a disposable per-stash Stellar account whose base reserve is **sponsored via CAP-33 (`beginSponsoringFutureReserves`)** and funded with `0.5 XLM` for fees. The ephemeral wallet auto-signs savings claims and delivery confirmations, then sweeps remaining `TUSDC` and merges (`accountMerge`) back into the buyer’s non-custodial wallet—reclaiming all XLM automatically.
+
+5. **Two-Phase Grace Window & Self-Service Refunds**  
+   If a delivery runs late, a configurable grace window keeps valid doorstep attestations open without race-condition clawbacks. Once `grace_deadline` passes, attestations close (`DeliveryWindowClosed`) and any unsettled buyer leg unlocks permissionless `claim_refund()`.
+
+---
+
+## Key Features
+
+- **Interactive Hangr Field Pad Map:** Isometric corridor stage with live on-chain geo-fence rings, Supplier-to-Hub distance indicator, click-to-quote freight deposits, and on-chain buyer stash pins.
+- **Role-Scoped Borderless Chat Stream:** Suppliers and Distributors see full corridor oversight; Riders see pickup and drop-off steps; Buyers see only their own payment, freight savings, and next action.
+- **Native WebAuthn Passkeys on Soroban:** Doorstep receipt verification using hardware Touch ID / Face ID (`env.crypto().secp256r1_verify()`).
+- **Wallets & Per-User Spending History Tab:** Live `TUSDC` + `XLM` balances for both non-custodial wallets (Varial / Freighter or 6-role Testnet Demo sandbox) and active/merged ephemeral session wallets, plus filterable per-user spending history with Stellar Lab links.
+- **Zero-Admin Architecture:** No pause switch, no protocol owner, no admin withdrawal path. Every transition is enforced by Soroban contract invariants.
+
+---
+
+## Tech Stack
+
+- **Smart Contracts:** Rust (`#![no_std]`), `soroban-sdk` (modularized into `lib.rs`, `pricing.rs`, `geo.rs`, `passkey.rs`, `storage.rs`, `types.rs`, `errors.rs`), `test_usdc` SEP-41 token contract.
+- **Stellar Primitives:** Soroban RPC, Horizon API, CAP-33 Sponsored Reserves (`beginSponsoringFutureReserves` / `endSponsoringFutureReserves`), `accountMerge`, native `secp256r1_verify` (WebAuthn P-256).
+- **Frontend:** Vanilla ES Modules + Vite (zero framework bloat), `@stellar/stellar-sdk`, `@stellar/freighter-api` (Varial / Freighter support), WebAuthn API.
+- **Deployment & CI:** GitHub Actions → GitHub Pages, Stellar Testnet.
+
+---
+
+## Live Deployment & Verification (Stellar Testnet)
+
+- **Stash Protocol Contract (O(1)):** `CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP` ([View on Stellar Lab](https://lab.stellar.org/r/testnet/contract/CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP))
+- **Test USDC (SEP-41) Contract:** `CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC` ([View on Stellar Lab](https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC))
+- **Automated Test Suite:** `17/17` Rust Soroban tests passing (`cargo test`), covering dynamic deposit curves, geo-fence ring classification, remainder dust invariants, WebAuthn P-256 verification, grace-window cutoffs, adversarial refund paths, and a **60-buyer O(1) scale & zero-residual test**.
+- **Instant Judge Demo:** Open the live app, click **Setup 6 Demo Accounts** (auto-funded via Friendbot on Stellar Testnet), mint Testnet `TUSDC`, and run a full multi-buyer Stash from creation → pooling → auto-lock → savings claim → pickup → doorstep delivery → ephemeral wallet merge in under 2 minutes—no wallet setup required (Varial / Freighter also supported).

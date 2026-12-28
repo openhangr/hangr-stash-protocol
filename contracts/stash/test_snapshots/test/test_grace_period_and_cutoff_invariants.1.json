@@ -95,6 +95,7 @@
                 {
                   "i128": "1000"
                 },
+                "void",
                 "void"
               ]
             }
@@ -148,6 +149,7 @@
                 {
                   "i128": "1200"
                 },
+                "void",
                 "void"
               ]
             }
@@ -458,6 +460,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "handover_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "in_outer_ring"
                     },
                     "val": {
@@ -588,6 +596,12 @@
                     "val": {
                       "i128": "1200"
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "handover_hash"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

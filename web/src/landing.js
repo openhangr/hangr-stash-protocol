@@ -1,6 +1,82 @@
 /* Hangr Stash Protocol — Standalone Loaded-Scenes Landing Page
    Pure local interactive snapshots; no RPC or app router wired in yet. */
 
+import {
+  buildCityBlocksSvg,
+  buildRoadsSvg,
+  buildStreetPolyline,
+} from './cityscape.js';
+
+function initLandingCityscape() {
+  const roadsEl = document.getElementById('lp-roads');
+  const bldgsEl = document.getElementById('lp-buildings');
+  const routesEl = document.getElementById('lp-routes');
+
+  if (roadsEl) roadsEl.innerHTML = buildRoadsSvg();
+  if (bldgsEl) bldgsEl.innerHTML = buildCityBlocksSvg('bldg');
+
+  if (routesEl) {
+    // Road-following corridor route: Origin -> Buyer A -> Buyer B (A+380m) -> Buyer C
+    const mainRoute = buildStreetPolyline([
+      { x: 145, y: 278 },
+      { x: 372, y: 268 },
+      { x: 468, y: 242 },
+      { x: 572, y: 325 },
+    ]);
+    // Rejected off-route detour along street grid to Westlands
+    const rejectedRoute = buildStreetPolyline([
+      { x: 372, y: 268 },
+      { x: 205, y: 92 },
+    ]);
+
+    const mid = mainRoute.pts[1] || { x: 265, y: 248 };
+    const waypointsHtml = mainRoute.pts
+      .slice(1, -1)
+      .map(
+        (p) =>
+          `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.6" fill="#ffffff" stroke="#0d9f6e" stroke-width="1.5" />`
+      )
+      .join('');
+
+    routesEl.innerHTML = `
+      <polyline
+        points="${mainRoute.pointsAttr}"
+        fill="none"
+        stroke="#ffffff"
+        stroke-width="5.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        opacity="0.88"
+      />
+      <polyline
+        id="fp-main-route"
+        points="${mainRoute.pointsAttr}"
+        fill="none"
+        stroke="#0d9f6e"
+        stroke-width="2.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      ${waypointsHtml}
+      <g transform="translate(${(mid.x - 52).toFixed(1)}, ${(mid.y - 24).toFixed(1)})">
+        <rect width="104" height="20" rx="10" fill="rgba(255,255,255,0.96)" stroke="#0d9f6e" stroke-width="1.1" />
+        <text x="52" y="13.5" text-anchor="middle" class="fp-pill-text">Road ~5.8 km</text>
+      </g>
+      <polyline
+        id="fp-rejected-route"
+        points="${rejectedRoute.pointsAttr}"
+        fill="none"
+        stroke="#b91c1c"
+        stroke-width="1.6"
+        stroke-dasharray="4 4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        opacity="0.72"
+      />
+    `;
+  }
+}
+
 // =========================================================
 // SCENE 1: Dynamic Field Pad (User-Clustered Stashes)
 // =========================================================
@@ -44,6 +120,7 @@ const CHAT_SCRIPT = [
 ];
 
 function initFieldPad() {
+  initLandingCityscape();
   const readoutText = document.getElementById('fp-readout-text');
   const metricsOverlay = document.getElementById('fp-metrics-overlay');
   const canvasGrid = document.querySelector('.fp-canvas-grid');

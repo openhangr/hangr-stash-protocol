@@ -127,6 +127,7 @@ impl StashContract {
         lon_e6: i64,
         goods_amount: i128,
         passkey_pk: Option<BytesN<65>>,
+        handover_hash: Option<BytesN<32>>,
     ) -> Result<StashStatus, StashError> {
         buyer.require_auth();
 
@@ -220,6 +221,7 @@ impl StashContract {
             delivery_released: false,
             refunded: false,
             passkey_pk,
+            handover_hash,
         };
 
         env.storage().persistent().set(&leg_key, &leg);
@@ -438,6 +440,54 @@ impl StashContract {
 
         // Effects: record used nonce, mark buyer leg attested, and auto-release goods + freight.
         env.storage().persistent().set(&nonce_key, &true);
+        leg.delivered_attested = true;
+        stash.attested_count = stash
+            .attested_count
+            .checked_add(1)
+            .ok_or(StashError::MathOverflow)?;
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
+    }
+
+    /// 7b. Rider claims a buyer's delivery leg using the buyer's doorstep handover
+    /// secret (scanned from the buyer's QR code or entered from their handover PIN).
+    /// Verifies `sha256(handover_secret) == leg.handover_hash` on-chain with
+    /// `stash.rider.require_auth()` (mutual protection: buyer controls the secret,
+    /// rider signs and sees instant ~5s on-chain finality) and atomically releases
+    /// BOTH `goods_amount` to the supplier AND `actual_delivery_fee` to the rider
+    /// and distributor (O(1)). Must occur after pickup and before `grace_deadline`.
+    pub fn claim_delivery_with_code(
+        env: Env,
+        stash_id: u64,
+        buyer: Address,
+        handover_secret: Bytes,
+    ) -> Result<i128, StashError> {
+        let mut stash = load_stash(&env, stash_id)?;
+        stash.rider.require_auth();
+
+        if stash.status != StashStatus::Locked {
+            return Err(StashError::InvalidStatus);
+        }
+        if env.ledger().timestamp() > stash.grace_deadline {
+            return Err(StashError::DeliveryWindowClosed);
+        }
+        if !stash.origin_handover_attested {
+            return Err(StashError::OriginHandoverNotAttested);
+        }
+
+        let mut leg = load_buyer_leg(&env, stash_id, &buyer)?;
+        if leg.delivered_attested {
+            return Err(StashError::DeliveryAlreadyAttested);
+        }
+
+        let expected_hash = leg
+            .handover_hash
+            .clone()
+            .ok_or(StashError::HandoverHashNotRegistered)?;
+        let actual_hash = env.crypto().sha256(&handover_secret);
+        if actual_hash.to_bytes() != expected_hash {
+            return Err(StashError::InvalidHandoverCode);
+        }
+
         leg.delivered_attested = true;
         stash.attested_count = stash
             .attested_count

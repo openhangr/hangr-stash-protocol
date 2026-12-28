@@ -71,6 +71,9 @@ pub struct BuyerLeg {
     pub refunded: bool,
     /// Optional uncompressed P-256 public key (0x04 || X || Y) for WebAuthn attestation.
     pub passkey_pk: Option<BytesN<65>>,
+    /// Optional SHA-256 hashlock commitment (`sha256(handover_secret)`) for doorstep
+    /// QR / PIN handover verified on-chain when the rider claims delivery.
+    pub handover_hash: Option<BytesN<32>>,
 }
 
 /// Ephemeral geo-corridor collective commerce settlement agreement.

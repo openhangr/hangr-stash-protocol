@@ -3,6 +3,7 @@ import {
   attestBuyerDelivery,
   attestBuyerDeliveryPasskey,
   attestOriginHandover,
+  claimDeliveryWithCode,
   claimRefund,
   claimSavings,
   createEphemeralAccount,
@@ -27,6 +28,13 @@ import {
   registerPasskey,
   signDeliveryChallenge,
 } from './passkey.js';
+import {
+  computeHandoverHash,
+  encodeHandoverSecretBytes,
+  generateHandoverSecret,
+  normalizeHandoverCode,
+  saveHandoverSecret,
+} from './handover.js';
 import { getSamplePinsForZone } from './presets.js';
 import { buildDefaultCreateForm } from './components/createStash.js';
 import {
@@ -48,6 +56,7 @@ import {
   cleanLabel,
   friendlyStatus,
   getActiveSigner,
+  getEphemeralSweepEligibility,
   listAllEphemeralRecords,
   requestRender,
   resolveBuyerSigner,
@@ -538,6 +547,11 @@ export async function handleJoinStashSubmit() {
       passkeyPkBytes = pk.pubkey65Bytes;
     }
 
+    // Generate a buyer-only handover secret and commit SHA-256(secret) on-chain
+    // so the rider can atomically settle delivery by scanning the buyer's QR/PIN.
+    const handoverSecret = generateHandoverSecret();
+    const handoverHashBytes = await computeHandoverHash(handoverSecret);
+
     state.busyLabel = useEphemeral ? 'Joining Stash via ephemeral wallet (3/3)…' : 'Joining Stash…';
     requestRender();
     const res = await joinAndFund(
@@ -548,9 +562,11 @@ export async function handleJoinStashSubmit() {
         lonE6: state.geo.lon_e6,
         goodsAmount,
         passkeyPkBytes,
+        handoverHashBytes,
       },
       buyerSigner
     );
+    saveHandoverSecret(state.stash.id, buyerAddress, handoverSecret, handoverHashBytes);
     const joinDepositEst = goodsAmount + (state.geo.quoteStroops ?? 0n);
     pushTxLog({
       action: `Joined Stash #${state.stash.id}${useEphemeral ? ` via ephemeral ${shortAddr(buyerAddress)}` : ''}${passkeyPkBytes ? ' (+Passkey)' : ''}`,
@@ -663,15 +679,8 @@ async function maybeAutoSweepEphemeral(stashId, buyerAddress) {
   const leg = fresh?.buyers?.find((b) => b.buyer === buyerAddress);
   if (!leg) return null;
 
-  const unclaimedSavings =
-    !leg.savings_claimed &&
-    leg.actual_delivery_fee > 0n &&
-    leg.delivery_deposit > leg.actual_delivery_fee
-      ? leg.delivery_deposit - leg.actual_delivery_fee
-      : 0n;
-
-  const isTerminal = (leg.delivery_released && unclaimedSavings === 0n) || leg.refunded;
-  if (!isTerminal) return null;
+  const { canSweep } = getEphemeralSweepEligibility(fresh, buyerAddress);
+  if (!canSweep) return null;
   return sweepAndMergeEphemeral(eph);
 }
 
@@ -681,7 +690,17 @@ export async function handleManualSweepEphemeral(stashId) {
   const eph = getEphemeralWallet(stashId, activeSigner.publicKey);
   if (!eph || eph.status !== 'active') return;
   state.error = null;
+  state.busyLabel = 'Checking escrow settlement…';
+  requestRender();
   try {
+    const fresh = await getStash(stashId).catch(() => null);
+    const eligibility = getEphemeralSweepEligibility(fresh, eph.publicKey);
+    if (!eligibility.canSweep) {
+      state.error =
+        eligibility.reason ||
+        'Cannot sweep this ephemeral wallet while escrow obligations remain unsettled.';
+      return;
+    }
     const res = await sweepAndMergeEphemeral(eph);
     if (res) {
       state.notice = `Ephemeral wallet ${shortAddr(eph.publicKey)} swept${res.sweptTusdc > 0n ? ` ($${formatTusdc(res.sweptTusdc)} TUSDC)` : ''} & merged back to your main wallet.`;
@@ -812,6 +831,58 @@ export async function handleAttestBuyerDelivery(buyerAddress) {
       }
     }
     state.notice = `Delivery confirmed & $${formatTusdc(res.releasedStroops)} TUSDC automatically released to Supplier, Rider & Distributor.${sweepNote}`;
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
+}
+
+export async function handleClaimDeliveryWithCode(buyerAddress, rawCode) {
+  const signer = getActiveSigner();
+  if (!signer || !state.stash) return;
+  const normalized = normalizeHandoverCode(rawCode);
+  if (!normalized) {
+    state.error = 'Enter or scan the buyer’s handover PIN / QR code first.';
+    requestRender();
+    return;
+  }
+  state.error = null;
+  state.busyLabel = 'Verifying handover code & settling…';
+  requestRender();
+  try {
+    const handoverSecretBytes = encodeHandoverSecretBytes(normalized);
+    const res = await claimDeliveryWithCode(
+      {
+        stashId: state.stash.id,
+        buyer: buyerAddress,
+        handoverSecretBytes,
+      },
+      signer
+    );
+    pushTxLog({
+      action: `Handover QR/PIN verified & released $${formatTusdc(res.releasedStroops)} (#${state.stash.id})`,
+      actor: signer.label,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: 'non-custodial',
+      direction: 'in',
+      asset: 'TUSDC',
+      amountDisplay: `+$${formatTusdc(res.releasedStroops)}`,
+      label: 'Handover code verified · delivery settled',
+      actor: signer.label,
+      address: signer.publicKey,
+      parentPublicKey: signer.publicKey,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+    // In Demo Roles mode, if the buyer used a local ephemeral wallet, auto-sweep if terminal
+    await maybeAutoSweepEphemeral(state.stash.id, buyerAddress).catch(() => null);
+    state.notice = `Handover code verified on-chain! $${formatTusdc(res.releasedStroops)} TUSDC atomically released to Supplier, Rider & Distributor.`;
     await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
   } catch (err) {
     state.error = err.message || String(err);

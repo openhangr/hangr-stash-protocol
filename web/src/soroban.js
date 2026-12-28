@@ -64,6 +64,7 @@ export function normalizeBuyerLeg(b) {
     delivery_released: Boolean(b.delivery_released),
     refunded: Boolean(b.refunded),
     passkey_pk: b.passkey_pk || null,
+    handover_hash: b.handover_hash || null,
   };
 }
 
@@ -482,9 +483,18 @@ export async function createStash(params, signer) {
 /**
  * Joins an active Pooling Stash and transfers `goods_amount + quoted_delivery_deposit`.
  * `passkeyPkBytes` is optional: null/undefined -> None, or 65-byte Uint8Array (0x04 || x || y) -> Some.
+ * `handoverHashBytes` is optional: null/undefined -> None, or 32-byte SHA-256 Uint8Array -> Some.
  */
 export async function joinAndFund(
-  { stashId, buyer, latE6, lonE6, goodsAmount, passkeyPkBytes = null },
+  {
+    stashId,
+    buyer,
+    latE6,
+    lonE6,
+    goodsAmount,
+    passkeyPkBytes = null,
+    handoverHashBytes = null,
+  },
   signer
 ) {
   let passkeyScVal = xdr.ScVal.scvVoid();
@@ -495,6 +505,14 @@ export async function joinAndFund(
     passkeyScVal = xdr.ScVal.scvBytes(passkeyPkBytes);
   }
 
+  let handoverHashScVal = xdr.ScVal.scvVoid();
+  if (handoverHashBytes) {
+    if (handoverHashBytes.length !== 32) {
+      throw new Error('Handover hashlock must be exactly 32 bytes (SHA-256).');
+    }
+    handoverHashScVal = xdr.ScVal.scvBytes(handoverHashBytes);
+  }
+
   const args = [
     nativeToScVal(BigInt(stashId), { type: 'u64' }),
     new Address(buyer).toScVal(),
@@ -502,6 +520,7 @@ export async function joinAndFund(
     nativeToScVal(BigInt(Math.round(Number(lonE6))), { type: 'i64' }),
     nativeToScVal(BigInt(goodsAmount), { type: 'i128' }),
     passkeyScVal,
+    handoverHashScVal,
   ];
 
   const res = await invokeContract(CONFIG.stashContractId, 'join_and_fund', args, signer);
@@ -607,6 +626,35 @@ export async function attestBuyerDeliveryPasskey(
   const res = await invokeContract(
     CONFIG.stashContractId,
     'attest_buyer_delivery_passkey',
+    args,
+    signer
+  );
+  return {
+    ...res,
+    releasedStroops: BigInt(res.retval || 0),
+  };
+}
+
+/**
+ * Rider submits the buyer's handover QR/PIN preimage (`rider.require_auth()`).
+ * Verified on-chain via `sha256(handover_secret) == buyer.handover_hash` and atomically
+ * releases BOTH `goods_amount` to Supplier AND `actual_delivery_fee` to Rider & Distributor.
+ */
+export async function claimDeliveryWithCode(
+  { stashId, buyer, handoverSecretBytes },
+  signer
+) {
+  if (!handoverSecretBytes || handoverSecretBytes.length === 0) {
+    throw new Error('Handover code cannot be empty.');
+  }
+  const args = [
+    nativeToScVal(BigInt(stashId), { type: 'u64' }),
+    new Address(buyer).toScVal(),
+    xdr.ScVal.scvBytes(handoverSecretBytes),
+  ];
+  const res = await invokeContract(
+    CONFIG.stashContractId,
+    'claim_delivery_with_code',
     args,
     signer
   );

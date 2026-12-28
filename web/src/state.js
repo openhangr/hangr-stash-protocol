@@ -229,3 +229,63 @@ export function cacheStashSummary(s) {
     riderBaseFee: s.rider_base_fee,
   };
 }
+
+/**
+ * Returns claimable freight savings for a buyer leg once fees are finalized
+ * (Locked / Completed / PartiallySettled), including when actual_delivery_fee rounds to 0.
+ */
+export function getUnclaimedSavings(stash, leg) {
+  if (!stash || !leg) return 0n;
+  const feesFinalized =
+    stash.status === 'Locked' ||
+    stash.status === 'Completed' ||
+    stash.status === 'PartiallySettled';
+  if (!feesFinalized || leg.savings_claimed) return 0n;
+  return leg.delivery_deposit > leg.actual_delivery_fee
+    ? leg.delivery_deposit - leg.actual_delivery_fee
+    : 0n;
+}
+
+/**
+ * Checks whether an ephemeral buyer wallet can safely be swept, merged, and have its
+ * secret deleted without stranding on-chain escrow funds, savings, or refund claims.
+ */
+export function getEphemeralSweepEligibility(stash, buyerAddress) {
+  if (!stash) {
+    return { canSweep: true, reason: null, unclaimedSavings: 0n };
+  }
+  const leg = stash.buyers?.find((b) => b.buyer === buyerAddress);
+  if (!leg) {
+    // Ephemeral wallet was funded before join, or never entered this stash's escrow
+    return { canSweep: true, reason: null, unclaimedSavings: 0n };
+  }
+  if (stash.status === 'Pooling') {
+    return {
+      canSweep: false,
+      reason:
+        'Cannot sweep yet: this stash is still pooling and your deposit is locked in escrow.',
+      unclaimedSavings: 0n,
+    };
+  }
+  const unclaimedSavings = getUnclaimedSavings(stash, leg);
+  if (leg.refunded) {
+    return { canSweep: true, reason: null, unclaimedSavings: 0n };
+  }
+  if (!leg.delivery_released) {
+    return {
+      canSweep: false,
+      reason:
+        'Cannot sweep yet: escrow is still active. Confirm delivery or claim a refund after the grace deadline first.',
+      unclaimedSavings,
+    };
+  }
+  if (unclaimedSavings > 0n) {
+    return {
+      canSweep: false,
+      reason:
+        'Cannot sweep yet: you still have unclaimed freight savings on this stash. Claim savings first.',
+      unclaimedSavings,
+    };
+  }
+  return { canSweep: true, reason: null, unclaimedSavings: 0n };
+}

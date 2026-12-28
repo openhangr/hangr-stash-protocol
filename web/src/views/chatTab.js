@@ -1,6 +1,12 @@
 import { shortAddr, txExplorerUrl } from '../config.js';
 import { formatTusdc, parseTusdc } from '../soroban.js';
 import { getStoredPasskey, isWebAuthnSupported } from '../passkey.js';
+import {
+  buildHandoverQrPayload,
+  getStoredHandoverSecret,
+  isBarcodeScannerSupported,
+  renderQrSvg,
+} from '../handover.js';
 import { classifyGeoPoint, friendlyScopeLabel, inferRouteName } from '../presets.js';
 import { computeRefundBreakdown, formatVerbCountdown } from '../components/timelineBar.js';
 import { getEphemeralWallet } from '../wallet.js';
@@ -11,7 +17,9 @@ import {
   findBuyerLegForParent,
   findSandboxRoleIdForAddress,
   friendlyStatus,
+  getEphemeralSweepEligibility,
   getKnownLabel,
+  getUnclaimedSavings,
   state,
 } from '../state.js';
 
@@ -443,14 +451,40 @@ function renderRiderStream(ctx) {
           const name = cleanLabel(getKnownLabel(b.buyer), `Buyer ${idx + 1}`);
           const hasPasskey = Boolean(b.passkey_pk);
           const storedPasskey = hasPasskey ? getStoredPasskey(stash.id, b.buyer) : null;
+          const hasHandoverHash = Boolean(b.handover_hash);
+          const canScanQr = isBarcodeScannerSupported();
 
           let ctrl = '';
+          let handoverFormHtml = '';
           if (b.delivery_released) {
             ctrl = `<span class="hc-tag is-live">paid ✓</span>`;
           } else if (b.delivered_attested) {
             ctrl = `<button type="button" class="hc-btn hc-btn-primary" data-release-delivery-buyer="${escapeHtml(b.buyer)}" ${busy ? 'disabled' : ''}>Release $${formatTusdc(fee)}</button>`;
           } else if (b.refunded) {
             ctrl = `<span class="hc-tag is-danger">refunded</span>`;
+          } else if (windowOpen && hasHandoverHash) {
+            ctrl = `<span class="hc-tag is-amber">scan / PIN</span>`;
+            handoverFormHtml = `
+              <form class="hc-handover-form" data-claim-handover-form data-claim-handover-buyer="${escapeHtml(b.buyer)}">
+                <input
+                  type="text"
+                  class="hc-handover-input mono"
+                  name="handover_code"
+                  placeholder="Buyer PIN (e.g. K7M9-P4X2)"
+                  autocomplete="off"
+                  spellcheck="false"
+                  ${busy ? 'disabled' : ''}
+                />
+                ${
+                  canScanQr
+                    ? `<button type="button" class="hc-btn" data-scan-handover-buyer="${escapeHtml(b.buyer)}" ${busy ? 'disabled' : ''}>Scan QR</button>`
+                    : ''
+                }
+                <button type="submit" class="hc-btn hc-btn-primary" ${busy ? 'disabled' : ''}>
+                  Verify &amp; Claim
+                </button>
+              </form>
+            `;
           } else if (windowOpen && hasPasskey && storedPasskey && webAuthnOk) {
             ctrl = `<button type="button" class="hc-btn hc-btn-live" data-attest-passkey-buyer="${escapeHtml(b.buyer)}" ${busy ? 'disabled' : ''}>Verify Passkey</button>`;
           } else if (windowOpen) {
@@ -460,12 +494,15 @@ function renderRiderStream(ctx) {
           }
 
           return `
-            <div class="hc-subrow ${b.delivery_released ? 'is-done' : ''}">
-              <div class="hc-subrow-info">
-                <span>${escapeHtml(name)}${hasPasskey ? ' · 🔑' : ''}</span>
-                <div class="hc-subrow-meta">Your payout $${formatTusdc(riderShare)}</div>
+            <div class="hc-subrow-wrap ${b.delivery_released ? 'is-done' : ''}">
+              <div class="hc-subrow ${b.delivery_released ? 'is-done' : ''}">
+                <div class="hc-subrow-info">
+                  <span>${escapeHtml(name)}${hasHandoverHash ? ' · QR' : ''}${hasPasskey ? ' · 🔑' : ''}</span>
+                  <div class="hc-subrow-meta">Your payout $${formatTusdc(riderShare)}</div>
+                </div>
+                <div>${ctrl}</div>
               </div>
-              <div>${ctrl}</div>
+              ${handoverFormHtml}
             </div>
           `;
         })
@@ -609,13 +646,7 @@ function renderBuyerStream(ctx) {
   const info = classifyGeoPoint(stash.to_zone, myBuyer.lat_e6, myBuyer.lon_e6);
   const myName = cleanLabel(activeSigner?.label || getKnownLabel(myBuyer.buyer), 'You');
   const totalPaid = myBuyer.goods_amount + myBuyer.delivery_deposit;
-  const mySavingsForEph =
-    myBuyer.actual_delivery_fee > 0n && myBuyer.delivery_deposit > myBuyer.actual_delivery_fee
-      ? myBuyer.delivery_deposit - myBuyer.actual_delivery_fee
-      : 0n;
-  const legIsTerminal =
-    (myBuyer.delivery_released && (mySavingsForEph === 0n || myBuyer.savings_claimed)) ||
-    myBuyer.refunded;
+  const { canSweep: legIsTerminal } = getEphemeralSweepEligibility(stash, myBuyer.buyer);
 
   let ephSubHtml = '';
   let ephActionHtml = '';
@@ -706,9 +737,10 @@ function renderBuyerStream(ctx) {
 
   if (showFulfillment) {
     const mySavings =
-      myBuyer.actual_delivery_fee > 0n && myBuyer.delivery_deposit > myBuyer.actual_delivery_fee
+      myBuyer.delivery_deposit > myBuyer.actual_delivery_fee
         ? myBuyer.delivery_deposit - myBuyer.actual_delivery_fee
         : 0n;
+    const unclaimedMySavings = getUnclaimedSavings(stash, myBuyer);
 
     if (mySavings > 0n) {
       items.push(`
@@ -721,11 +753,11 @@ function renderBuyerStream(ctx) {
             Your freight dropped from <strong>$${formatTusdc(myBuyer.delivery_deposit)}</strong> to <strong>$${formatTusdc(myBuyer.actual_delivery_fee)}</strong>.
           </p>
           ${
-            !myBuyer.savings_claimed
+            unclaimedMySavings > 0n
               ? `
                 <div class="hc-actions">
                   <button type="button" class="hc-btn hc-btn-live" data-claim-savings-buyer="${escapeHtml(myBuyer.buyer)}" ${busy ? 'disabled' : ''}>
-                    Claim $${formatTusdc(mySavings)} Savings
+                    Claim $${formatTusdc(unclaimedMySavings)} Savings
                   </button>
                 </div>
               `
@@ -758,11 +790,39 @@ function renderBuyerStream(ctx) {
         ? `<strong>${escapeHtml(riderName)}</strong> picked up your order from <strong>${escapeHtml(supplierName)}</strong>. Confirm below once it arrives — this automatically releases <strong>$${formatTusdc(myBuyer.goods_amount)}</strong> to ${escapeHtml(supplierName)} and <strong>$${formatTusdc(myBuyer.actual_delivery_fee)}</strong> freight to Rider &amp; Hub.`
         : `The delivery confirmation window has closed.`;
       if (windowOpen) {
+        const storedHandover = myBuyer.handover_hash
+          ? getStoredHandoverSecret(stash.id, myBuyer.buyer)
+          : null;
+        let handoverCardHtml = '';
+        if (storedHandover?.secret) {
+          let qrSvg = '';
+          try {
+            qrSvg = renderQrSvg(buildHandoverQrPayload(stash.id, storedHandover.secret), 132);
+          } catch {
+            qrSvg = '';
+          }
+          handoverCardHtml = `
+            <div class="hc-handover-card">
+              ${qrSvg ? `<div class="hc-handover-qr">${qrSvg}</div>` : ''}
+              <div class="hc-handover-meta">
+                <span class="hc-handover-label">Doorstep Handover Code</span>
+                <div class="hc-handover-pin-row">
+                  <code class="hc-handover-pin mono">${escapeHtml(storedHandover.secret)}</code>
+                  <button type="button" class="wallet-mini-btn" data-copy-handover-code="${escapeHtml(storedHandover.secret)}">Copy</button>
+                </div>
+                <p class="hc-handover-hint">
+                  Show this QR or read the code to <strong>${escapeHtml(riderName)}</strong> only after inspecting your order. Scanning it verifies receipt on-chain and releases escrow atomically.
+                </p>
+              </div>
+            </div>
+          `;
+        }
         const pBtn =
           hasPasskey && storedPasskey && webAuthnOk
             ? `<button type="button" class="hc-btn hc-btn-live" data-attest-passkey-buyer="${escapeHtml(myBuyer.buyer)}" ${busy ? 'disabled' : ''}>Confirm with Passkey</button>`
             : '';
         stepActions = `
+          ${handoverCardHtml}
           <div class="hc-actions">
             <button type="button" class="hc-btn hc-btn-primary" data-attest-wallet-buyer="${escapeHtml(myBuyer.buyer)}" ${busy ? 'disabled' : ''}>
               Confirm Delivery

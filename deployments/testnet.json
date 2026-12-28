@@ -15,11 +15,11 @@
       "explorer_url": "https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC"
     },
     "stash": {
-      "contract_id": "CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP",
-      "wasm_hash": "c38e3bf77dc7fa202a840445c6ad680d712d3c1bc0fb8bbcca0495130d431b5e",
-      "upload_tx": "f5370e9208a8a89c2c0766a3b4d73bac8fb156e4f0f083c6cc6b71707bcabc9c",
-      "deploy_tx": "cc9818170eb325413604fe8478d90237647475586fe757c4654306cb2c0d2ebb",
-      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP"
+      "contract_id": "CDUGQSBEMY2YZMKKCCT27K7GBL6ZLZLZ3WPKRXEL6G2SWYZRVA7K222M",
+      "wasm_hash": "abe8b9ee1253c22f1c55c9b1c5ba0d0ad9c947084c01bedbb14ddcbbf820ddf1",
+      "upload_tx": "7950c769a9915c9de9213e2506d4d821ac1c863dcf732fcef89f9cce140c6427",
+      "deploy_tx": "9f03d9fb005e2091aab74172163e40d3e284b2eb7718740fabcd89432cbbb895",
+      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CDUGQSBEMY2YZMKKCCT27K7GBL6ZLZLZ3WPKRXEL6G2SWYZRVA7K222M"
     }
   },
   "smoke_run_stash_1": {

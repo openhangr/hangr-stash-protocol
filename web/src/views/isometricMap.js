@@ -15,84 +15,83 @@ import {
   state,
 } from '../state.js';
 
-// Map SVG projection constants (matches Hangr Field Pad 820x520 stage)
-export const MAP_W = 820;
-export const MAP_H = 520;
-const MAP_ORIGIN_X = 92;
-const MAP_ORIGIN_Y = 278;
-export const MAP_CX = 490;
-export const MAP_CY = 262;
+import {
+  AVENUE_V,
+  CROSS_U,
+  MAP_H,
+  MAP_W,
+  buildCityBlocksSvg,
+  buildRoadsSvg,
+  nearestVal,
+  screenToUv,
+  uvToScreen,
+} from '../cityscape.js';
+
+export { MAP_W, MAP_H };
+export const MAP_CX = 492;
+export const MAP_CY = 266;
 export const MAP_MAX_RX = 212;
 export const MAP_MAX_RY = 148;
 
-// Smaller, finer Hangr-style isometric city buildings [x, y, w, d, h, blue?]
-const ISO_BUILDINGS = [
-  // Origin / Supplier district (left)
-  [52, 206, 26, 16, 22, false],
-  [84, 194, 30, 18, 30, false],
-  [122, 214, 24, 15, 18, false],
-  [60, 316, 28, 17, 24, false],
-  [104, 336, 32, 18, 20, true],
-  [148, 312, 26, 15, 28, false],
-  [164, 170, 28, 16, 24, false],
-  [198, 228, 24, 14, 18, false],
-  [192, 366, 30, 18, 22, false],
-  // Mid-corridor blocks
-  [244, 140, 28, 16, 36, true],
-  [276, 184, 32, 18, 22, false],
-  [252, 324, 26, 16, 26, false],
-  [298, 362, 34, 19, 20, false],
-  [318, 118, 24, 14, 28, false],
-  // Destination district (around hub)
-  [368, 162, 30, 17, 32, false],
-  [412, 128, 26, 15, 42, true],
-  [456, 154, 34, 18, 24, false],
-  [514, 126, 28, 16, 30, false],
-  [564, 158, 30, 17, 22, false],
-  [618, 134, 26, 16, 38, true],
-  [664, 176, 30, 17, 24, false],
-  [386, 284, 28, 16, 26, false],
-  [434, 332, 32, 18, 22, false],
-  [496, 318, 26, 15, 34, false],
-  [548, 356, 30, 17, 20, false],
-  [602, 294, 28, 16, 44, true],
-  [648, 336, 32, 18, 24, false],
-  [696, 264, 26, 15, 28, false],
-  [358, 404, 28, 16, 18, false],
-  [468, 412, 30, 17, 22, false],
-  [586, 418, 28, 16, 20, false],
-];
+// Supplier pickup sits at the western market avenue intersection
+const ORIGIN_UV = { u: 110, v: 282 };
+const MAP_ORIGIN = uvToScreen(ORIGIN_UV.u, ORIGIN_UV.v);
+const MAP_ORIGIN_X = Math.round(MAP_ORIGIN.x);
+const MAP_ORIGIN_Y = Math.round(MAP_ORIGIN.y);
 
-function renderIsoBuildingsSvg() {
-  return ISO_BUILDINGS.map(([x, y, w, d, h, isBlue]) => {
-    const dx = Math.round(d * 0.65);
-    const dy = Math.round(d * 0.55);
-    const skewY = Math.round(w * 0.16);
-    const x1 = x;
-    const y1 = y;
-    const x2 = x + w;
-    const y2 = y - skewY;
-    const x3 = x + w + dx;
-    const y3 = y - skewY + dy;
-    const x4 = x + dx;
-    const y4 = y + dy;
-    const topFill = isBlue ? 'url(#abBlueTop)' : 'url(#abTop)';
-    const leftFill = isBlue ? 'url(#abBlueLeft)' : 'url(#abLeft)';
-    const rightFill = isBlue ? 'url(#abBlueRight)' : 'url(#abRight)';
-    return `
-      <polygon points="${x1},${y1} ${x2},${y2} ${x3},${y3} ${x4},${y4}" fill="${topFill}" />
-      <polygon points="${x1},${y1} ${x4},${y4} ${x4},${y4 + h} ${x1},${y1 + h}" fill="${leftFill}" />
-      <polygon points="${x4},${y4} ${x3},${y3} ${x3},${y3 + h} ${x4},${y4 + h}" fill="${rightFill}" />
-    `;
-  }).join('');
+const CACHED_CITY_SVG = buildCityBlocksSvg('ab');
+const CACHED_ROADS_SVG = buildRoadsSvg();
+
+/**
+ * Builds a road-aligned SVG polyline from Supplier Origin -> Destination Hub
+ * following the isometric avenue & cross-street intersections.
+ */
+function buildTrunkRoadRoute() {
+  const hubUv = screenToUv(MAP_CX, MAP_CY);
+  const midCrossU = nearestVal(CROSS_U, 255);
+  const destAveV = nearestVal(AVENUE_V, hubUv.v);
+  const destCrossU = nearestVal(CROSS_U, hubUv.u);
+
+  const waypointsUv = [
+    ORIGIN_UV,
+    { u: midCrossU, v: ORIGIN_UV.v }, // head east along pickup avenue
+    { u: midCrossU, v: destAveV },    // turn north onto main cross-street
+    { u: destCrossU, v: destAveV },   // continue east along Landhies/hub avenue
+    hubUv,                            // arrive at destination hub
+  ];
+
+  const pts = waypointsUv.map((w) => uvToScreen(w.u, w.v));
+  const pointsAttr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+  // Place the road-distance badge on the main mid-corridor avenue segment
+  const badgePt = {
+    x: (pts[2].x + pts[3].x) / 2,
+    y: (pts[2].y + pts[3].y) / 2,
+  };
+
+  return { pts, pointsAttr, badgePt };
+}
+
+/**
+ * Builds a 2-segment street-aligned branch from Destination Hub to a buyer drop-off pin
+ * (travels along the hub avenue first, then turns down the buyer's cross-street).
+ */
+function buildLocalRoadBranch(targetX, targetY) {
+  const hubUv = screenToUv(MAP_CX, MAP_CY);
+  const targetUv = screenToUv(targetX, targetY);
+  const corner = uvToScreen(targetUv.u, hubUv.v);
+  return `${MAP_CX.toFixed(1)},${MAP_CY.toFixed(1)} ${corner.x.toFixed(1)},${corner.y.toFixed(1)} ${targetX.toFixed(1)},${targetY.toFixed(1)}`;
 }
 
 export function renderMapColumn() {
   const stash = state.stash;
   const fromZone = stash?.from_zone || CORRIDOR_PRESETS[0].from_zone;
   const zone = stash?.to_zone || CORRIDOR_PRESETS[0].to_zone;
-  const corridorDistM = classifyGeoPoint(fromZone, zone.lat_e6, zone.lon_e6).distanceM;
-  const corridorDistLabel = formatDistanceKm(corridorDistM);
+  const straightDistM = classifyGeoPoint(fromZone, zone.lat_e6, zone.lon_e6).distanceM;
+  // Road-network distance estimate (~1.22× urban street grid tortuosity over straight-line)
+  const roadDistM = Math.round(straightDistM * 1.22);
+  const roadDistLabel = formatDistanceKm(roadDistM);
+
   const maxMeters = Math.max(zone.outer_radius_m * 1.38, 1000);
   const scaleX = MAP_MAX_RX / maxMeters;
   const scaleY = MAP_MAX_RY / maxMeters;
@@ -108,7 +107,7 @@ export function renderMapColumn() {
   const pickY = Math.max(46, Math.min(MAP_H - 46, MAP_CY - pickedInfo.dyM * scaleY));
 
   const routeName = stash ? inferRouteName(stash) : 'Loading corridor…';
-  let readoutHtml = `<strong>${escapeHtml(routeName)}</strong> · ${corridorDistLabel}`;
+  let readoutHtml = `<strong>${escapeHtml(routeName)}</strong> · ~${roadDistLabel} by road`;
   if (stash?.status === 'Pooling') {
     const ringText =
       pickedInfo.ring === 'Core'
@@ -123,22 +122,24 @@ export function renderMapColumn() {
         : state.geo.quoteStroops !== null
           ? `$${formatTusdc(state.geo.quoteStroops)} deposit (slot #${stash.buyers.length + 1})`
           : 'click map to quote';
-    readoutHtml = `<strong>${escapeHtml(routeName)}</strong> (${corridorDistLabel}) · Pin ${(pickedInfo.distanceM / 1000).toFixed(2)}km (${ringText}) → <strong>${escapeHtml(quoteText)}</strong>`;
+    readoutHtml = `<strong>${escapeHtml(routeName)}</strong> (~${roadDistLabel} road) · Pin ${(pickedInfo.distanceM / 1000).toFixed(2)}km (${ringText}) → <strong>${escapeHtml(quoteText)}</strong>`;
   } else if (stash) {
-    readoutHtml = `<strong>Stash #${stash.id} · ${escapeHtml(routeName)}</strong> (${corridorDistLabel}) · ${stash.buyers.length}/${stash.max_buyers} buyers`;
+    readoutHtml = `<strong>Stash #${stash.id} · ${escapeHtml(routeName)}</strong> (~${roadDistLabel} road) · ${stash.buyers.length}/${stash.max_buyers} buyers`;
   }
 
-  // Plot real on-chain buyers as Hangr isometric stash cubes
+  // Plot real on-chain buyers as Hangr isometric stash cubes + road-aligned branches
   const activePk = getActiveSigner()?.publicKey || null;
   const myEphPk = stash && activePk ? getEphemeralWallet(stash.id, activePk)?.publicKey : null;
   const isMapOversight = Boolean(
     stash && activePk && (activePk === stash.supplier || activePk === stash.distributor || activePk === stash.rider)
   );
+  const buyerRoadBranches = [];
   const buyersSvg = (stash?.buyers || [])
     .map((b, idx) => {
       const info = classifyGeoPoint(zone, b.lat_e6, b.lon_e6);
       const bx = Math.max(54, Math.min(MAP_W - 54, MAP_CX + info.dxM * scaleX));
       const by = Math.max(54, Math.min(MAP_H - 54, MAP_CY - info.dyM * scaleY));
+      buyerRoadBranches.push(buildLocalRoadBranch(bx, by));
       const topFill = b.in_outer_ring ? '#d97706' : '#0d9f6e';
       const isMe = Boolean(activePk && (activePk === b.buyer || (myEphPk && myEphPk === b.buyer)));
       const label = isMe
@@ -148,31 +149,24 @@ export function renderMapColumn() {
           : `Neighbor ${idx + 1}`;
       return `
         <g class="fp-buyer-pin" transform="translate(${bx.toFixed(1)}, ${by.toFixed(1)})">
-          <polygon points="0,-12 12,-6 0,0 -12,-6" fill="${topFill}" stroke="#1e2421" stroke-width="1.05" />
-          <polygon points="-12,-6 0,0 0,11 -12,5" fill="#ffffff" stroke="#1e2421" stroke-width="1.05" />
-          <polygon points="12,-6 0,0 0,11 12,5" fill="#e2dfd7" stroke="#1e2421" stroke-width="1.05" />
-          <g transform="translate(15, -14)">
-            <rect width="126" height="20" rx="3" fill="rgba(255,255,255,0.93)" stroke="${topFill}" stroke-width="${isMe ? '1.6' : '1'}" />
-            <text x="7" y="13.5" class="fp-pill-text">${escapeHtml(label)}</text>
+          <polygon points="0,-11 11,-5.5 0,0 -11,-5.5" fill="${topFill}" stroke="#1e2421" stroke-width="1" />
+          <polygon points="-11,-5.5 0,0 0,10 -11,4.5" fill="#ffffff" stroke="#1e2421" stroke-width="1" />
+          <polygon points="11,-5.5 0,0 0,10 11,4.5" fill="#e2dfd7" stroke="#1e2421" stroke-width="1" />
+          <g transform="translate(14, -13)">
+            <rect width="124" height="19" rx="3" fill="rgba(255,255,255,0.93)" stroke="${topFill}" stroke-width="${isMe ? '1.5' : '0.9'}" />
+            <text x="7" y="13" class="fp-pill-text">${escapeHtml(label)}</text>
           </g>
         </g>
       `;
     })
     .join('');
 
-  // Corridor path connecting Supplier Origin -> Destination Hub -> on-chain buyers
-  const pathPoints = [`${MAP_ORIGIN_X},${MAP_ORIGIN_Y}`];
-  const trunkMidX = Math.round((MAP_ORIGIN_X + (MAP_CX - outerRx)) / 2) + 22;
-  const trunkMidY = Math.round((MAP_ORIGIN_Y + MAP_CY) / 2) - 4;
-  (stash?.buyers || []).forEach((b) => {
-    const info = classifyGeoPoint(zone, b.lat_e6, b.lon_e6);
-    const bx = Math.max(54, Math.min(MAP_W - 54, MAP_CX + info.dxM * scaleX));
-    const by = Math.max(54, Math.min(MAP_H - 54, MAP_CY - info.dyM * scaleY));
-    pathPoints.push(`${bx.toFixed(1)},${by.toFixed(1)}`);
-  });
-  if (stash?.status === 'Pooling' && pickedInfo.ring !== 'Outside') {
-    pathPoints.push(`${pickX.toFixed(1)},${pickY.toFixed(1)}`);
-  }
+  // Road-based trunk route from Supplier Origin -> Destination Hub
+  const trunkRoute = buildTrunkRoadRoute();
+  const activePickBranch =
+    stash?.status === 'Pooling' && pickedInfo.ring !== 'Outside'
+      ? buildLocalRoadBranch(pickX, pickY)
+      : null;
 
   const pickColor =
     pickedInfo.ring === 'Core'
@@ -229,21 +223,21 @@ export function renderMapColumn() {
         >
           <defs>
             <radialGradient id="appVignette" cx="50%" cy="50%" r="54%">
-              <stop offset="68%" stop-color="#f4f2ed" stop-opacity="0" />
-              <stop offset="92%" stop-color="#f4f2ed" stop-opacity="0.82" />
+              <stop offset="65%" stop-color="#f4f2ed" stop-opacity="0" />
+              <stop offset="90%" stop-color="#f4f2ed" stop-opacity="0.82" />
               <stop offset="100%" stop-color="#f4f2ed" stop-opacity="1" />
             </radialGradient>
             <linearGradient id="abTop" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#e9e4da" />
-              <stop offset="100%" stop-color="#dcd6ca" />
+              <stop offset="0%" stop-color="#eae5db" />
+              <stop offset="100%" stop-color="#dfd9cd" />
             </linearGradient>
             <linearGradient id="abLeft" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#cfc8ba" />
-              <stop offset="100%" stop-color="#bfb7a7" />
+              <stop offset="0%" stop-color="#d2cbbd" />
+              <stop offset="100%" stop-color="#c3bba9" />
             </linearGradient>
             <linearGradient id="abRight" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#b5ad9d" />
-              <stop offset="100%" stop-color="#a29a8a" />
+              <stop offset="0%" stop-color="#b9b1a1" />
+              <stop offset="100%" stop-color="#a89f8f" />
             </linearGradient>
             <linearGradient id="abBlueTop" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stop-color="#698ca3" />
@@ -259,31 +253,24 @@ export function renderMapColumn() {
             </linearGradient>
           </defs>
 
-          <rect width="${MAP_W}" height="${MAP_H}" fill="#ece8df" />
+          <rect width="${MAP_W}" height="${MAP_H}" fill="#ede9e0" />
 
-          <!-- Finer Isometric Street Grid -->
-          <g stroke="#f7f5f0" stroke-linecap="round">
-            <path d="M 30 165 L 790 60" stroke-width="8" />
-            <path d="M 24 252 L 796 146" stroke-width="7" />
-            <path d="M 24 342 L 796 232" stroke-width="10" />
-            <path d="M 70 456 L 780 342" stroke-width="7" />
-            <path d="M 130 35 L 245 495" stroke-width="7" />
-            <path d="M 280 30 L 405 500" stroke-width="8" />
-            <path d="M 445 30 L 575 500" stroke-width="9" />
-            <path d="M 615 35 L 735 490" stroke-width="7" />
+          <!-- Hangr Isometric Street Grid -->
+          <g stroke-linecap="round">
+            ${CACHED_ROADS_SVG}
           </g>
 
-          <!-- Smaller Hangr Isometric City Buildings -->
+          <!-- Dense Low-Rise Architectural City Blocks (Hangr style) -->
           <g>
-            ${renderIsoBuildingsSvg()}
+            ${CACHED_CITY_SVG}
           </g>
 
-          <!-- Street labels -->
-          <g class="fp-street-labels">
-            <text x="150" y="152" transform="rotate(-8 150 152)">Pickup Corridor</text>
-            <text x="415" y="124" transform="rotate(-8 415 124)">Destination Hub</text>
-            <text x="315" y="346" transform="rotate(-9 315 346)">Drop-off Zone</text>
-            <text x="590" y="284" transform="rotate(-9 590 284)">Outer Ring</text>
+          <!-- Street labels aligned to avenues -->
+          <g class="fp-street-labels" paint-order="stroke" stroke="#f4f2ed" stroke-width="3" stroke-linejoin="round">
+            <text x="115" y="182" transform="rotate(-9 115 182)">Haile Selassie Ave</text>
+            <text x="385" y="135" transform="rotate(-9 385 135)">Landhies Road</text>
+            <text x="208" y="395" transform="rotate(-9 208 395)">Factory Street</text>
+            <text x="530" y="92" transform="rotate(-9 530 92)">Ring Road</text>
           </g>
 
           <!-- Live Geo-Fence Rings -->
@@ -293,9 +280,9 @@ export function renderMapColumn() {
               cy="${MAP_CY}"
               rx="${outerRx.toFixed(1)}"
               ry="${outerRy.toFixed(1)}"
-              fill="rgba(180, 83, 9, 0.045)"
+              fill="rgba(180, 83, 9, 0.04)"
               stroke="rgba(180, 83, 9, 0.44)"
-              stroke-width="1.25"
+              stroke-width="1.2"
               stroke-dasharray="5 5"
             />
             <ellipse
@@ -303,11 +290,11 @@ export function renderMapColumn() {
               cy="${MAP_CY}"
               rx="${coreRx.toFixed(1)}"
               ry="${coreRy.toFixed(1)}"
-              fill="rgba(13, 159, 110, 0.09)"
+              fill="rgba(13, 159, 110, 0.08)"
               stroke="#0d9f6e"
-              stroke-width="1.5"
+              stroke-width="1.4"
             />
-            <circle cx="${MAP_CX}" cy="${MAP_CY}" r="3.2" fill="#0d9f6e" opacity="0.7" />
+            <circle cx="${MAP_CX}" cy="${MAP_CY}" r="4.5" fill="#f4f2ed" stroke="#3b82b6" stroke-width="2.2" />
             <text x="${MAP_CX}" y="${(MAP_CY - coreRy - 6).toFixed(1)}" text-anchor="middle" class="fp-ring-label fp-ring-core">
               CORE 1.0× (≤ ${(zone.core_radius_m / 1000).toFixed(1)} KM)
             </text>
@@ -316,37 +303,61 @@ export function renderMapColumn() {
             </text>
           </g>
 
-          <!-- Supplier -> Destination Hub distance trunk -->
+          <!-- Road-based corridor distance route (Supplier -> Hub along street grid) -->
           <g>
-            <line
-              x1="${MAP_ORIGIN_X}"
-              y1="${MAP_ORIGIN_Y}"
-              x2="${MAP_CX}"
-              y2="${MAP_CY}"
-              stroke="#1e2421"
-              stroke-width="1.35"
-              stroke-dasharray="4 4"
-              opacity="0.45"
+            <polyline
+              points="${trunkRoute.pointsAttr}"
+              fill="none"
+              stroke="#ffffff"
+              stroke-width="5.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              opacity="0.88"
             />
-            <g transform="translate(${trunkMidX - 42}, ${trunkMidY - 12})">
-              <rect width="84" height="20" rx="10" fill="rgba(255,255,255,0.95)" stroke="rgba(30,36,33,0.22)" />
-              <text x="42" y="13.5" text-anchor="middle" class="fp-pill-text">↔ ${escapeHtml(corridorDistLabel)}</text>
+            <polyline
+              points="${trunkRoute.pointsAttr}"
+              fill="none"
+              stroke="#0d9f6e"
+              stroke-width="2.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            ${trunkRoute.pts
+              .slice(1, -1)
+              .map(
+                (p) =>
+                  `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.6" fill="#ffffff" stroke="#0d9f6e" stroke-width="1.5" />`
+              )
+              .join('')}
+            <g transform="translate(${(trunkRoute.badgePt.x - 52).toFixed(1)}, ${(trunkRoute.badgePt.y - 24).toFixed(1)})">
+              <rect width="104" height="20" rx="10" fill="rgba(255,255,255,0.96)" stroke="#0d9f6e" stroke-width="1.1" />
+              <text x="52" y="13.5" text-anchor="middle" class="fp-pill-text">Road ~${escapeHtml(roadDistLabel)}</text>
             </g>
           </g>
 
-          <!-- Corridor delivery path -->
+          <!-- Local street-aligned branches to on-chain buyer drop-offs -->
+          ${buyerRoadBranches
+            .map(
+              (pts) => `
+                <polyline points="${pts}" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
+                <polyline points="${pts}" fill="none" stroke="#0d9f6e" stroke-width="1.7" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.88" />
+              `
+            )
+            .join('')}
+
+          <!-- Active pin preview road branch when Pooling -->
           ${
-            pathPoints.length > 1
-              ? `<polyline points="${pathPoints.join(' ')}" fill="none" stroke="#0d9f6e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />`
+            activePickBranch
+              ? `<polyline points="${activePickBranch}" fill="none" stroke="${pickColor}" stroke-width="1.5" stroke-dasharray="3 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />`
               : ''
           }
 
           <!-- Supplier Origin marker -->
           <g>
-            <circle cx="${MAP_ORIGIN_X}" cy="${MAP_ORIGIN_Y}" r="6.5" fill="#1e2421" stroke="#f4f2ed" stroke-width="2" />
-            <g transform="translate(${MAP_ORIGIN_X - 44}, ${MAP_ORIGIN_Y + 14})">
-              <rect width="106" height="20" rx="3" fill="rgba(255,255,255,0.94)" stroke="rgba(30,36,33,0.22)" />
-              <text x="8" y="13.5" class="fp-pill-text">Supplier · Pickup</text>
+            <circle cx="${MAP_ORIGIN_X}" cy="${MAP_ORIGIN_Y}" r="6" fill="#1e2421" stroke="#f4f2ed" stroke-width="2" />
+            <g transform="translate(${MAP_ORIGIN_X - 44}, ${MAP_ORIGIN_Y + 13})">
+              <rect width="104" height="19" rx="3" fill="rgba(255,255,255,0.94)" stroke="rgba(30,36,33,0.22)" />
+              <text x="8" y="13" class="fp-pill-text">Supplier · Pickup</text>
             </g>
           </g>
 
@@ -358,8 +369,8 @@ export function renderMapColumn() {
             stash?.status === 'Pooling'
               ? `
                 <g pointer-events="none">
-                  <circle cx="${pickX.toFixed(1)}" cy="${pickY.toFixed(1)}" r="14" fill="${pickColor}" opacity="0.16" />
-                  <circle cx="${pickX.toFixed(1)}" cy="${pickY.toFixed(1)}" r="6.5" fill="#f4f2ed" stroke="${pickColor}" stroke-width="2.8" />
+                  <circle cx="${pickX.toFixed(1)}" cy="${pickY.toFixed(1)}" r="13" fill="${pickColor}" opacity="0.16" />
+                  <circle cx="${pickX.toFixed(1)}" cy="${pickY.toFixed(1)}" r="6" fill="#f4f2ed" stroke="${pickColor}" stroke-width="2.6" />
                 </g>
               `
               : ''

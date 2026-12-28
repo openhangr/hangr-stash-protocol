@@ -1,4 +1,4 @@
-// Maps all 32 StashError codes (contracts/stash/src/errors.rs & errors.md)
+// Maps all 34 StashError codes (contracts/stash/src/errors.rs & errors.md)
 export const STASH_ERRORS = {
   1: { name: 'StashNotFound', message: 'No Stash agreement exists for that ID.' },
   2: { name: 'Unauthorized', message: 'Active account is not authorized for this action.' },
@@ -32,6 +32,8 @@ export const STASH_ERRORS = {
   30: { name: 'InvalidPasskeySignature', message: 'WebAuthn challenge or P-256 signature verification failed.' },
   31: { name: 'MathOverflow', message: 'Arithmetic overflow or underflow in contract calculation.' },
   32: { name: 'DeliveryWindowClosed', message: 'Grace window has closed; new attestations are disabled.' },
+  33: { name: 'HandoverHashNotRegistered', message: 'Buyer did not register a handover hashlock code when joining.' },
+  34: { name: 'InvalidHandoverCode', message: 'Handover QR / PIN code does not match the buyer’s on-chain hashlock.' },
 };
 
 export function formatContractError(err) {

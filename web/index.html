@@ -106,100 +106,46 @@
                     </radialGradient>
                     <!-- Isometric building shading -->
                     <linearGradient id="bldgTop" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stop-color="#e9e4da" />
-                      <stop offset="100%" stop-color="#dcd6ca" />
+                      <stop offset="0%" stop-color="#eae5db" />
+                      <stop offset="100%" stop-color="#dfd9cd" />
                     </linearGradient>
                     <linearGradient id="bldgLeft" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#cfc8ba" />
-                      <stop offset="100%" stop-color="#bfb7a7" />
+                      <stop offset="0%" stop-color="#d2cbbd" />
+                      <stop offset="100%" stop-color="#c3bba9" />
                     </linearGradient>
                     <linearGradient id="bldgRight" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#b5ad9d" />
-                      <stop offset="100%" stop-color="#a29a8a" />
+                      <stop offset="0%" stop-color="#b9b1a1" />
+                      <stop offset="100%" stop-color="#a89f8f" />
                     </linearGradient>
-                    <linearGradient id="blueTop" x1="0" y1="0" x2="1" y2="1">
+                    <linearGradient id="bldgBlueTop" x1="0" y1="0" x2="1" y2="1">
                       <stop offset="0%" stop-color="#698ca3" />
                       <stop offset="100%" stop-color="#567991" />
                     </linearGradient>
-                    <linearGradient id="blueLeft" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id="bldgBlueLeft" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stop-color="#4e7088" />
                       <stop offset="100%" stop-color="#3f5d73" />
                     </linearGradient>
-                    <linearGradient id="blueRight" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id="bldgBlueRight" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stop-color="#3c586d" />
                       <stop offset="100%" stop-color="#2e4658" />
                     </linearGradient>
                   </defs>
 
                   <!-- Base cartographic ground -->
-                  <rect width="820" height="520" fill="#ece8df" />
+                  <rect width="820" height="520" fill="#ede9e0" />
 
-                  <!-- Isometric Street Grid -->
-                  <g class="fp-streets" stroke="#f7f5f0" stroke-linecap="round">
-                    <path d="M 40 175 L 780 65" stroke-width="14" />
-                    <path d="M 30 330 L 790 205" stroke-width="18" />
-                    <path d="M 80 465 L 770 340" stroke-width="12" />
-                    <path d="M 155 40 L 295 495" stroke-width="12" />
-                    <path d="M 365 30 L 515 500" stroke-width="15" />
-                    <path d="M 565 40 L 705 485" stroke-width="11" />
-                  </g>
+                  <!-- Isometric Street Grid (populated from shared Hangr cityscape) -->
+                  <g class="fp-streets" id="lp-roads" stroke-linecap="round"></g>
 
-                  <!-- Subtle street centerlines -->
-                  <g stroke="rgba(30,36,33,0.08)" stroke-width="1" stroke-dasharray="4 6">
-                    <path d="M 30 330 L 790 205" />
-                    <path d="M 365 30 L 515 500" />
-                  </g>
+                  <!-- Dense Low-Rise Isometric City Blocks (populated from shared Hangr cityscape) -->
+                  <g class="fp-buildings" id="lp-buildings"></g>
 
-                  <!-- Isometric City Blocks (Warm Stone + Hangr Slate-Blue accents) -->
-                  <g class="fp-buildings">
-                    <!-- Top-left block -->
-                    <polygon points="105,120 170,108 195,142 130,154" fill="url(#bldgTop)" />
-                    <polygon points="105,120 130,154 130,210 105,176" fill="url(#bldgLeft)" />
-                    <polygon points="130,154 195,142 195,198 130,210" fill="url(#bldgRight)" />
-
-                    <!-- Mid-left tall block -->
-                    <polygon points="165,205 245,190 278,236 198,251" fill="url(#bldgTop)" />
-                    <polygon points="165,205 198,251 198,325 165,279" fill="url(#bldgLeft)" />
-                    <polygon points="198,251 278,236 278,310 198,325" fill="url(#bldgRight)" />
-
-                    <!-- Slate-blue tower (matching Hangr screenshot) -->
-                    <polygon points="278,96 318,88 336,115 296,123" fill="url(#blueTop)" />
-                    <polygon points="278,96 296,123 296,205 278,178" fill="url(#blueLeft)" />
-                    <polygon points="296,123 336,115 336,197 296,205" fill="url(#blueRight)" />
-
-                    <!-- Central cluster block -->
-                    <polygon points="348,145 432,130 462,175 378,190" fill="url(#bldgTop)" />
-                    <polygon points="348,145 378,190 378,268 348,223" fill="url(#bldgLeft)" />
-                    <polygon points="378,190 462,175 462,253 378,268" fill="url(#bldgRight)" />
-
-                    <!-- Lower-center block -->
-                    <polygon points="300,320 392,302 426,352 334,370" fill="url(#bldgTop)" />
-                    <polygon points="300,320 334,370 334,435 300,385" fill="url(#bldgLeft)" />
-                    <polygon points="334,370 426,352 426,417 334,435" fill="url(#bldgRight)" />
-
-                    <!-- Right slate-blue tower -->
-                    <polygon points="592,226 640,217 664,252 616,261" fill="url(#blueTop)" />
-                    <polygon points="592,226 616,261 616,355 592,320" fill="url(#blueLeft)" />
-                    <polygon points="616,261 664,252 664,346 616,355" fill="url(#blueRight)" />
-
-                    <!-- Upper-right block -->
-                    <polygon points="518,98 594,85 620,124 544,137" fill="url(#bldgTop)" />
-                    <polygon points="518,98 544,137 544,205 518,166" fill="url(#bldgLeft)" />
-                    <polygon points="544,137 620,124 620,192 544,205" fill="url(#bldgRight)" />
-
-                    <!-- Bottom-right block -->
-                    <polygon points="510,362 588,348 614,386 536,400" fill="url(#bldgTop)" />
-                    <polygon points="510,362 536,400 536,448 510,410" fill="url(#bldgLeft)" />
-                    <polygon points="536,400 614,386 614,434 536,448" fill="url(#bldgRight)" />
-                  </g>
-
-                  <!-- Street name labels -->
-                  <g class="fp-street-labels">
-                    <text x="168" y="160" transform="rotate(-9 168 160)">University Way</text>
-                    <text x="392" y="132" transform="rotate(-9 392 132)">Gikomba Corridor</text>
-                    <text x="235" y="340" transform="rotate(-10 235 340)">Kilimani Rd</text>
-                    <text x="530" y="294" transform="rotate(-10 530 294)">Wood Ave</text>
-                    <text x="444" y="420" transform="rotate(-10 444 420)">Ngong Rd</text>
+                  <!-- Street name labels aligned to avenues -->
+                  <g class="fp-street-labels" paint-order="stroke" stroke="#f4f2ed" stroke-width="3" stroke-linejoin="round">
+                    <text x="115" y="182" transform="rotate(-9 115 182)">Haile Selassie Ave</text>
+                    <text x="385" y="135" transform="rotate(-9 385 135)">Landhies Road</text>
+                    <text x="208" y="395" transform="rotate(-9 208 395)">Factory Street</text>
+                    <text x="530" y="92" transform="rotate(-9 530 92)">Ring Road</text>
                   </g>
 
                   <!-- Dynamic Geo-Fence Rings centered around the Active User Cluster (A + B) -->
@@ -234,28 +180,8 @@
                     </text>
                   </g>
 
-                  <!-- Shared Corridor Delivery Vector: Origin -> Buyer A -> Buyer B (A+n) -> Buyer C -->
-                  <g class="fp-routes">
-                    <!-- Main coalesced corridor path -->
-                    <path
-                      id="fp-main-route"
-                      d="M 145 278 Q 260 272 372 268 Q 418 264 468 242 Q 528 240 572 325"
-                      fill="none"
-                      stroke="#0d9f6e"
-                      stroke-width="2.6"
-                      stroke-linecap="round"
-                    />
-                    <!-- Rejected off-route detour vector to Buyer D -->
-                    <path
-                      id="fp-rejected-route"
-                      d="M 372 268 Q 270 165 205 92"
-                      fill="none"
-                      stroke="#b91c1c"
-                      stroke-width="1.5"
-                      stroke-dasharray="4 4"
-                      opacity="0.65"
-                    />
-                  </g>
+                  <!-- Road-based corridor route (populated along street grid by landing.js) -->
+                  <g class="fp-routes" id="lp-routes"></g>
 
                   <!-- Origin Pin (Gikomba Supplier) -->
                   <g class="fp-node" data-fp-pin="origin" tabindex="0" role="button" aria-label="Gikomba Supplier Origin">

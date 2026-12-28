@@ -53,4 +53,8 @@ pub enum StashError {
 
     // 9. Delivery Window Cutoff
     DeliveryWindowClosed = 32,
+
+    // 10. Handover Hashlock (QR / PIN)
+    HandoverHashNotRegistered = 33,
+    InvalidHandoverCode = 34,
 }

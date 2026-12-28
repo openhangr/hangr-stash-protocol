@@ -16,6 +16,7 @@ import {
   handleAttestBuyerDelivery,
   handleAttestBuyerDeliveryPasskey,
   handleAttestOriginHandover,
+  handleClaimDeliveryWithCode,
   handleClaimRefund,
   handleClaimSavings,
   handleConnectFreighter,
@@ -408,6 +409,94 @@ function bindEvents() {
 
   document.querySelectorAll('[data-attest-passkey-buyer]').forEach((btn) => {
     btn.addEventListener('click', () => handleAttestBuyerDeliveryPasskey(btn.dataset.attestPasskeyBuyer));
+  });
+
+  document.querySelectorAll('[data-copy-handover-code]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.dataset.copyHandoverCode;
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        btn.textContent = 'Copied';
+        setTimeout(() => {
+          if (btn.isConnected) btn.textContent = 'Copy';
+        }, 1200);
+      } catch {
+        // ignore clipboard error
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-claim-handover-form]').forEach((form) => {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const buyer = form.dataset.claimHandoverBuyer;
+      const input = form.querySelector('input[name="handover_code"]');
+      handleClaimDeliveryWithCode(buyer, input ? input.value : '');
+    });
+  });
+
+  document.querySelectorAll('[data-scan-handover-buyer]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const buyer = btn.dataset.scanHandoverBuyer;
+      if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
+        state.error = 'QR camera scanning is not supported in this browser. Type the 8-character PIN instead.';
+        render();
+        return;
+      }
+      let stream = null;
+      const overlay = document.createElement('div');
+      overlay.className = 'hc-qr-scanner-overlay';
+      overlay.innerHTML = `
+        <div class="hc-qr-scanner-box">
+          <div class="hc-qr-scanner-head">
+            <span>Scan Buyer Handover QR</span>
+            <button type="button" class="hc-btn" id="btn-close-qr-scanner">Close</button>
+          </div>
+          <video class="hc-qr-scanner-video" autoplay playsinline muted></video>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+      const cleanup = () => {
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+          stream = null;
+        }
+        overlay.remove();
+      };
+      overlay.querySelector('#btn-close-qr-scanner')?.addEventListener('click', cleanup);
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+        });
+        const video = overlay.querySelector('video');
+        video.srcObject = stream;
+        await video.play();
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        let scanning = true;
+        const tick = async () => {
+          if (!scanning || !overlay.isConnected) return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length > 0 && codes[0].rawValue) {
+              scanning = false;
+              const scanned = codes[0].rawValue;
+              cleanup();
+              handleClaimDeliveryWithCode(buyer, scanned);
+              return;
+            }
+          } catch {
+            // continue scanning
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      } catch (err) {
+        cleanup();
+        state.error = `Camera unavailable: ${err.message || String(err)}. Enter the buyer’s PIN instead.`;
+        render();
+      }
+    });
   });
 
   document.querySelectorAll('[data-release-delivery-buyer]').forEach((btn) => {

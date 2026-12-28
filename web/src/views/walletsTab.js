@@ -6,6 +6,7 @@ import {
   escapeHtml,
   formatRelativeTime,
   formatXlm,
+  getEphemeralSweepEligibility,
   listAllEphemeralRecords,
   state,
 } from '../state.js';
@@ -159,6 +160,13 @@ export function renderWalletsTab(activeSigner) {
         ? '<span class="wallet-tag is-sponsored">Sponsored reserve</span>'
         : '';
 
+    const loadedStashMatches =
+      state.stash && Number(state.stash.id) === Number(eph.stashId) ? state.stash : null;
+    const sweepEligibility = loadedStashMatches
+      ? getEphemeralSweepEligibility(loadedStashMatches, eph.publicKey)
+      : { canSweep: true, reason: null };
+    const sweepDisabled = busy || !sweepEligibility.canSweep;
+
     return `
       <div class="wallet-row ${isActive ? '' : 'is-closed'}">
         <div class="wallet-row-top">
@@ -182,7 +190,7 @@ export function renderWalletsTab(activeSigner) {
             <button type="button" class="wallet-mini-btn" data-select-stash="${eph.stashId}">Open</button>
             ${
               allowSweep && isActive
-                ? `<button type="button" class="wallet-mini-btn is-accent" data-sweep-ephemeral-stash="${eph.stashId}" ${busy ? 'disabled' : ''}>Sweep &amp; merge</button>`
+                ? `<button type="button" class="wallet-mini-btn is-accent" data-sweep-ephemeral-stash="${eph.stashId}" ${sweepDisabled ? 'disabled' : ''} ${sweepEligibility.reason ? `title="${escapeHtml(sweepEligibility.reason)}"` : ''}>${sweepEligibility.canSweep ? 'Sweep &amp; merge' : 'In escrow'}</button>`
                 : ''
             }
           </span>

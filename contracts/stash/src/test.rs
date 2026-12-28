@@ -295,6 +295,7 @@ fn test_geo_rings_auto_lock_and_claim_savings() {
             &36_783_000,
             &1_000,
             &None,
+            &None,
         ),
         Err(Ok(StashError::OutsideGeoFence))
     );
@@ -313,6 +314,7 @@ fn test_geo_rings_auto_lock_and_claim_savings() {
         &36_783_000,
         &1_000,
         &None,
+        &None,
     );
     assert_eq!(s1, StashStatus::Pooling);
 
@@ -324,6 +326,7 @@ fn test_geo_rings_auto_lock_and_claim_savings() {
             &-1_289_100,
             &36_783_000,
             &1_000,
+            &None,
             &None,
         ),
         Err(Ok(StashError::BuyerAlreadyJoined))
@@ -343,6 +346,7 @@ fn test_geo_rings_auto_lock_and_claim_savings() {
         &36_788_000,
         &1_200,
         &None,
+        &None,
     );
     assert_eq!(s2, StashStatus::Pooling);
 
@@ -360,6 +364,7 @@ fn test_geo_rings_auto_lock_and_claim_savings() {
         &-1_278_100,
         &36_783_000,
         &800,
+        &None,
         &None,
     );
     assert_eq!(s3, StashStatus::Locked);
@@ -431,6 +436,7 @@ fn test_solo_fallback_lock_after_deadline() {
         &36_783_000,
         &2_000,
         &None,
+        &None,
     );
     assert_eq!(status, StashStatus::Pooling);
 
@@ -488,6 +494,7 @@ fn test_empty_pool_cancels_after_deadline() {
             &-1_292_100,
             &36_783_000,
             &1_000,
+            &None,
             &None,
         ),
         Err(Ok(StashError::PoolingClosed))
@@ -552,7 +559,7 @@ fn test_dynamic_delivery_deposit_curve() {
         } else {
             (core_lat, core_lon)
         };
-        f.client.join_and_fund(&stash_id, &b, &lat, &lon, &1_000, &None);
+        f.client.join_and_fund(&stash_id, &b, &lat, &lon, &1_000, &None, &None);
         buyers.push(b);
     }
 
@@ -606,7 +613,7 @@ fn test_remainder_dust_distribution_sums_exact() {
     for b in [&b1, &b2, &b3] {
         f.token_admin.mint(b, &1_000);
         f.client
-            .join_and_fund(&stash_id, b, &-1_292_100, &36_783_000, &500, &None);
+            .join_and_fund(&stash_id, b, &-1_292_100, &36_783_000, &500, &None, &None);
     }
 
     let stash = f.client.get_stash(&stash_id);
@@ -651,9 +658,9 @@ fn test_origin_handover_attest_releases_no_funds() {
 
     // Fill stash -> auto-locks (b1 deposits 700, b2 deposits 525 => 1_225 delivery, 2_500 goods)
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None, &None);
     let status = f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_500, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_500, &None, &None);
     assert_eq!(status, StashStatus::Locked);
 
     // Rider attests pickup -> releases ZERO funds to supplier or rider
@@ -702,7 +709,7 @@ fn test_attest_buyer_delivery_and_errors() {
     }
 
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None, &None);
 
     // Cannot attest while still Pooling
     assert_eq!(
@@ -712,7 +719,7 @@ fn test_attest_buyer_delivery_and_errors() {
 
     // Second buyer joins -> auto-locks
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_500, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_500, &None, &None);
 
     // Buyer cannot confirm delivery before rider confirms pickup
     assert_eq!(
@@ -777,12 +784,12 @@ fn test_happy_path_end_to_end_progressive_settlement() {
 
     // Core (700), Core (525), Outer (630) -> auto-locks
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_289_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_289_100, &36_783_000, &1_000, &None, &None);
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_788_000, &1_200, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_788_000, &1_200, &None, &None);
     assert_eq!(
         f.client
-            .join_and_fund(&stash_id, &b3, &-1_278_100, &36_783_000, &800, &None),
+            .join_and_fund(&stash_id, &b3, &-1_278_100, &36_783_000, &800, &None, &None),
         StashStatus::Locked
     );
 
@@ -843,7 +850,7 @@ fn test_solo_fallback_end_to_end() {
     f.token_admin.mint(&solo, &5_000);
 
     f.client
-        .join_and_fund(&stash_id, &solo, &-1_292_100, &36_783_000, &2_000, &None);
+        .join_and_fund(&stash_id, &solo, &-1_292_100, &36_783_000, &2_000, &None, &None);
 
     // Advance past pooling_deadline -> solo lock
     f.env.ledger().set_timestamp(2_001);
@@ -894,9 +901,9 @@ fn test_locked_zero_releases_refund_after_deadline() {
 
     // Both core -> deposits 600 and 450; actual_delivery_fee = 300 each; savings = 300 and 150
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None, &None);
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_200, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_200, &None, &None);
 
     // Even if rider confirmed pickup, zero buyer deliveries means 0 funds released
     f.client.attest_origin_handover(&stash_id);
@@ -956,11 +963,11 @@ fn test_partially_settled_refund_preserves_cleared_legs() {
     }
 
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_289_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_289_100, &36_783_000, &1_000, &None, &None);
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_788_000, &1_200, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_788_000, &1_200, &None, &None);
     f.client
-        .join_and_fund(&stash_id, &b3, &-1_278_100, &36_783_000, &800, &None);
+        .join_and_fund(&stash_id, &b3, &-1_278_100, &36_783_000, &800, &None, &None);
 
     // b1 and b2 claim savings; b3 leaves savings (330) unclaimed
     assert_eq!(f.client.claim_savings(&stash_id, &b1), 500);
@@ -1026,9 +1033,9 @@ fn test_adversarial_delivery_and_refund_invariants() {
     f.token_admin.mint(&b2, &5_000);
 
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None, &None);
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_000, &None, &None);
 
     // Release delivery before attestation fails
     assert_eq!(
@@ -1152,9 +1159,10 @@ fn test_passkey_webauthn_attestation_and_validation() {
         &36_783_000,
         &1_000,
         &Some(passkey_pk),
+        &None,
     );
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_000, &None, &None);
 
     let nonce = 42u64;
     let challenge = f.client.get_passkey_challenge(&stash_id, &b1, &nonce);
@@ -1283,9 +1291,9 @@ fn test_grace_period_and_cutoff_invariants() {
     f.token_admin.mint(&b2, &5_000);
 
     f.client
-        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None, &None);
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_200, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_200, &None, &None);
 
     // Rider attests pickup before delivery_deadline (releases 0 funds)
     f.client.attest_origin_handover(&stash_id);
@@ -1376,7 +1384,7 @@ fn test_scale_60_buyers_o1_lock_pagination_and_zero_residual() {
         };
         let status = f
             .client
-            .join_and_fund(&stash_id, &b, &lat, &lon, &goods, &None);
+            .join_and_fund(&stash_id, &b, &lat, &lon, &goods, &None, &None);
         if k + 1 < n {
             assert_eq!(status, StashStatus::Pooling);
         } else {
@@ -1436,4 +1444,106 @@ fn test_scale_60_buyers_o1_lock_pagination_and_zero_residual() {
     );
     // Zero residual stroops in the contract!
     assert_eq!(f.token.balance(&f.client.address), 0);
+}
+
+#[test]
+fn test_handover_hashlock_claim_delivery_with_code() {
+    let f = setup();
+    let stash_id = f.client.create_stash(
+        &StashScope::CrossWard,
+        &f.token_id,
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &f.supplier,
+        &f.rider,
+        &f.distributor,
+        &2_500, // 25% distributor, 75% rider
+        &600,
+        &2,
+        &2_000,
+        &5_000,
+        &6_000,
+    );
+
+    let buyer1 = Address::generate(&f.env);
+    let buyer2 = Address::generate(&f.env);
+    f.token_admin.mint(&buyer1, &5_000);
+    f.token_admin.mint(&buyer2, &5_000);
+
+    // Buyer 1 registers a SHA-256 hashlock commitment; Buyer 2 registers None.
+    let secret1 = Bytes::from_slice(&f.env, b"hangr:v1:1:buyer1:7K4M-9P2X");
+    let hash1: BytesN<32> = f.env.crypto().sha256(&secret1).to_bytes();
+
+    f.client.join_and_fund(
+        &stash_id,
+        &buyer1,
+        &-1_292_100,
+        &36_783_000,
+        &1_000,
+        &None,
+        &Some(hash1.clone()),
+    );
+    let status = f.client.join_and_fund(
+        &stash_id,
+        &buyer2,
+        &-1_292_100,
+        &36_783_000,
+        &500,
+        &None,
+        &None,
+    );
+    assert_eq!(status, StashStatus::Locked);
+
+    let leg1 = f.client.get_buyer_leg(&stash_id, &buyer1);
+    assert_eq!(leg1.handover_hash, Some(hash1));
+
+    // Cannot claim before rider confirms pickup
+    assert_eq!(
+        f.client
+            .try_claim_delivery_with_code(&stash_id, &buyer1, &secret1),
+        Err(Ok(StashError::OriginHandoverNotAttested))
+    );
+
+    // Rider confirms pickup (0 funds released)
+    f.client.attest_origin_handover(&stash_id);
+    assert_eq!(f.token.balance(&f.supplier), 0);
+
+    // Wrong code is rejected
+    let wrong_secret = Bytes::from_slice(&f.env, b"hangr:v1:1:buyer1:0000-0000");
+    assert_eq!(
+        f.client
+            .try_claim_delivery_with_code(&stash_id, &buyer1, &wrong_secret),
+        Err(Ok(StashError::InvalidHandoverCode))
+    );
+
+    // Buyer without a registered handover hash is rejected
+    assert_eq!(
+        f.client
+            .try_claim_delivery_with_code(&stash_id, &buyer2, &secret1),
+        Err(Ok(StashError::HandoverHashNotRegistered))
+    );
+
+    // Rider presents exact buyer1 secret -> atomically pays Supplier + Rider + Distributor
+    let released = f
+        .client
+        .claim_delivery_with_code(&stash_id, &buyer1, &secret1);
+    assert_eq!(released, 1_000 + 300); // goods 1000 + actual_delivery_fee 300
+    assert_eq!(f.token.balance(&f.supplier), 1_000);
+    assert_eq!(f.token.balance(&f.distributor), 75); // 25% of 300
+    assert_eq!(f.token.balance(&f.rider), 225); // 75% of 300
+
+    // Replay is rejected
+    assert_eq!(
+        f.client
+            .try_claim_delivery_with_code(&stash_id, &buyer1, &secret1),
+        Err(Ok(StashError::DeliveryAlreadyAttested))
+    );
+
+    // Buyer 2 confirms via standard wallet -> stash completes
+    f.client.attest_buyer_delivery(&stash_id, &buyer2);
+    let final_stash = f.client.get_stash(&stash_id);
+    assert_eq!(final_stash.status, StashStatus::Completed);
+    assert_eq!(f.token.balance(&f.supplier), 1_500);
+    assert_eq!(f.token.balance(&f.rider), 450);
+    assert_eq!(f.token.balance(&f.distributor), 150);
 }
