@@ -2,139 +2,168 @@
 
 **Geo-fenced collective commerce & ephemeral programmable settlement on Stellar Soroban.**
 
-Built for **Stellar Hacks: Full Orbit** — a zero-admin, permissionless settlement protocol that lets independent retailers and estate buyers pool orders along shared geographic corridors, share delivery logistics with dynamic per-buyer pricing, and settle supplier, rider, and distributor obligations progressively on-chain.
+> **Core Principle:** *Persistent identity. Ephemeral finance. Open commerce.*  
+> Once a Stash is created on-chain, **nobody—not even Hangr—can pause, redirect, hold, or seize funds.**
 
-> **Core Principle:** *Persistent identity. Ephemeral finance. Open commerce.*
-> Once a Stash is created on-chain, **nobody—not even Hangr—can pause, redirect, seize, or override funds.**
+---
+
+## The Problem: Logistics in Fragmented Infrastructure
+
+Modern e-commerce was built around **Amazon's playbook**: standardized street addresses, dense high-ticket suburban routes, prepaid credit-card rails, massive centralized warehouses, and proprietary delivery fleets.
+
+When companies like **Jumia** attempted to transplant that centralized Amazon model into African markets, the unit economics broke down and made profitability notoriously difficult:
+
+- **Fragmented infrastructure & informal addressing:** Last-mile delivery across African cities, estates, and regional corridors involves unpaved roads, landmark-based navigation, and high failed-delivery rates—making single-parcel point-to-point dispatch prohibitively expensive.
+- **Heavy fixed-capital burn:** Operating centralized warehouses and dedicated fleets requires massive upfront capital that cannot be amortized over lower average order values.
+- **The Cash-on-Delivery (COD) trust trap:** Buyers distrust prepaying strangers or informal couriers before seeing goods, while suppliers and riders lose money on COD rejections, float delays, and reconciliation overhead.
+- **Unpooled neighborhood demand:** Dozens of shopkeepers and households in the same estate (e.g., Kilimani) routinely order from the same wholesale hubs (e.g., Gikomba or Industrial Area) at the same time—yet each pays a full solo delivery fee because there is no trustless way for strangers to pool spending.
+
+### Why Crypto & Stellar Soroban Help
+
+Instead of building another capital-heavy centralized logistics intermediary, **Hangr Stash Protocol** uses programmable stablecoin settlement on **Stellar Soroban** to **merge spending across geographic clusters of people**:
+
+1. **Clustered demand slashes last-mile cost:** Buyers within a shared destination geo-fence pool into a single corridor trip. As more neighbors join, everyone's delivery share drops automatically—and over-deposits are refunded directly from the contract.
+2. **Trustless coordination between strangers:** Zero-admin smart-contract escrow replaces both COD risk and platform custody. Buyers don't need to trust each other, the rider, or a centralized middleman; rules are enforced deterministically on-chain.
+3. **Zero-hold atomic settlement:** Nobody can hold funds hostage. Pickup unlocks delivery, and each buyer's delivery confirmation atomically pays the supplier (for that buyer's goods) and the rider/distributor (for that buyer's freight share).
+4. **Sub-cent unit economics at scale:** With O(1) Soroban storage and Stellar's low fees, an entire buyer lifecycle—including sponsored ephemeral wallet creation, pooling, savings refund, delivery confirmation, and wallet merge—costs **~$0.01 in gas per buyer**, staying flat from 3 to 500+ buyers.
+
+---
+
+## Project Goals
+
+1. **Make collective last-mile logistics economically viable in fragmented markets** by merging orders across geo-fenced buyer clusters (`CrossWard`, `CrossRegion`, `CrossCountry`) instead of subsidizing solo trips.
+2. **Eliminate custodial middlemen and settlement hold-ups** via a zero-admin Soroban contract where no party (not supplier, rider, distributor, nor Hangr) can hold or block funds.
+3. **Preserve buyer privacy and Web2-grade UX** through ephemeral per-stash session wallets (using Stellar reserve sponsorship + automatic `accountMerge`) and native WebAuthn P-256 biometric passkey attestations.
+4. **Scale to large buyer clusters at constant O(1) gas cost** so neighborhood, estate, and cross-border wholesale pools never hit on-chain storage or CPU ceilings.
+5. **Pair on-chain settlement with a spatial, conversational interface** (Hangr-style isometric neighborhood map + role-scoped Field Pad thread) so commerce feels local and familiar rather than like a DeFi dashboard.
 
 ---
 
 ## Live Stellar Testnet Deployment
 
-| Contract | Address | Explorer |
-| --- | --- | --- |
-| **`stash`** (14 exported functions) | `CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R` | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R) |
-| **`test_usdc`** (`TUSDC`, 6 decimals, permissionless `mint`) | `CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC` | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC) |
+| Contract | Address | Details | Explorer |
+| --- | --- | --- | --- |
+| **`stash`** (O(1) Zero-Admin Escrow) | `CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP` | 15 exported functions · 32.8 KB WASM | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP) |
+| **`test_usdc`** (`TUSDC`, 6 decimals) | `CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC` | SEP-41 token with permissionless `mint` | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC) |
 
-- **Network**: Stellar Testnet (`Test SDF Network ; September 2015`)
-- **RPC**: `https://soroban-testnet.stellar.org`
-- **Live Completed Smoke Run (`Stash #1`)**: Nairobi Gikomba → Kilimani (`CrossWard`), 3 buyers (2 Core + 1 Outer), auto-locked, all savings refunded, Origin Handover + all 3 buyer legs released, **`0.00 TUSDC` residual balance** (`Completed`). Full tx hashes recorded in [`deployments/testnet.json`](./deployments/testnet.json).
+- **Network:** Stellar Testnet (`Test SDF Network ; September 2015`)
+- **RPC:** `https://soroban-testnet.stellar.org`
+- **Deployment manifest:** [`deployments/testnet.json`](./deployments/testnet.json)
 
 ---
 
-## Why This Matters (Market Fit)
+## Implementations in Place
 
-In East African retail and estate commerce, independent shopkeepers and households buy from the same wholesale hubs (e.g., Gikomba, Industrial Area, regional depots) and pay full individual last-mile delivery fees—while suppliers demand cash upfront and buyers distrust paying before delivery.
+### 1. O(1) Zero-Admin Soroban Smart Contract (`contracts/stash/`)
+- **Per-Buyer Persistent Storage (`O(1)`):** Buyer legs are stored individually under `DataKey::BuyerLeg(stash_id, buyer)` and indexed via `DataKey::BuyerAt(stash_id, index)` instead of an inline vector. `StashAgreement` tracks O(1) aggregate counters (`buyer_count`, `outer_count`, `total_weight`, `attested_count`, `released_count`).
+- **Lazy `O(1)` Weighted Freight Split:** `lock_stash` and auto-lock execute in constant time with **zero loops**. Each buyer's exact `actual_delivery_fee` (including deterministic stroop-level dust rounding so `sum(actual_delivery_fee) == rider_base_fee` with `0` residual escrow) is computed lazily on `claim_savings`, `attest_buyer_delivery`, `claim_refund`, and read views (`get_buyer_leg`, `get_buyers_page`).
+- **Concentric Geo-Fencing (`geo.rs`):** Fixed-point integer distance validation classifies destination coordinates into **Core** (`1.0×` weight), **Outer** (`outer_fee_bps`, e.g. `1.5×` weight), or rejects out-of-bounds pins (`OutsideGeoFence`).
+- **Dynamic Delivery Deposit Curve:** `quote_delivery_deposit` steps down deposits as a cluster fills (`100% → 75% → 60% → 50% → 42.86% → 37.5% → 33.34%` floor for Core; scaled and capped at `100%` for Outer), with exact excess refunded immediately upon lock via `claim_savings`.
+- **Zero-Hold Per-Buyer Settlement:**
+  - `attest_origin_handover` (Rider pickup) releases **0 funds** and unlocks buyer delivery confirmation.
+  - `attest_buyer_delivery` (wallet) and `attest_buyer_delivery_passkey` (native Soroban `secp256r1_verify` WebAuthn P-256 signature with replay-protected nonce) require pickup first, then **atomically release** both `goods_amount` → Supplier AND `actual_delivery_fee` → Rider + Distributor.
+- **Two-Phase Grace Window & Automatic Refunds:** Late deliveries remain attestable between `delivery_deadline` and `grace_deadline`; after `grace_deadline`, new attestations close (`DeliveryWindowClosed`) and unattested buyers recover their full goods + freight via `claim_refund` (`PartiallySettled` or `Cancelled`).
 
-**Hangr Stash Protocol** solves both trust and logistics cost in a single ephemeral Soroban escrow:
-1. **Concentric Geo-Fencing (`CrossWard`, `CrossRegion`, `CrossCountry`)**: Buyers inside the destination **Core** radius pay `1.0×` weight; buyers in the **Outer** ring pay an explicit surcharge (`outer_fee_bps`, e.g., `1.5×`) to help fill quorum without distorting core economics; coordinates outside the outer radius are rejected on-chain (`OutsideGeoFence`).
-2. **Dynamic Delivery Deposit Curve**: Early joiners don't wait for an unknown pool size. The on-chain `quote_delivery_deposit` curve steps down as the pool fills:
-   - Core slot `k`: `base_fee × 3 / (k + 2)` floored at `33.34%` (`100% → 75% → 60% → 50% → 42.86% → 37.5% → 33.34%`).
-   - Outer slot `k`: `core_deposit × outer_fee_bps / 10_000`, capped at `100%` of `rider_base_fee`.
-   - When the stash locks, `actual_delivery_fee` is finalized by weighted share, and every buyer claims their exact over-deposit back via `claim_savings`.
-3. **Progressive "Buyer Receives & Pays" Settlement**:
-   - **Stage 1 (Origin Handover)**: Rider attests parcel pickup from Supplier → anyone calls permissionless `release_origin_handover` → Supplier is paid `total_goods` immediately.
-   - **Stage 2 (Per-Buyer Delivery)**: Each buyer independently attests receipt (via **Stellar Wallet** OR **WebAuthn P-256 Device Passkey** verified natively on Soroban via `secp256r1_verify`) → anyone calls permissionless `release_buyer_delivery` → Rider & Distributor are paid that leg's split immediately without waiting on other buyers.
-4. **Two-Phase Grace Window & Hard Cutoff**:
-   - `(delivery_deadline, grace_deadline]`: Late deliveries remain attestable; refunds stay locked so no buyer can prematurely kill an active delivery run.
-   - `now > grace_deadline`: New attestations close (`DeliveryWindowClosed`), unattested legs become refundable via `claim_refund` (transitioning cleanly to `PartiallySettled` or `Cancelled`), while already-attested legs remain releasable.
+### 2. Sponsored Ephemeral Session Wallets (`web/src/wallet.js`, `web/src/soroban.js`)
+- **Per-Stash Burner Accounts:** Buyers can join using an isolated ephemeral Stellar keypair generated per `(stash_id, parent_wallet)` so their main wallet address isn't exposed on every corridor.
+- **Stellar Reserve Sponsorship (CAP-33):** `createEphemeralAccount` bundles `beginSponsoringFutureReserves` + `createAccount(0.5 XLM)` + `endSponsoringFutureReserves` into a single classic transaction—so the parent sponsors the `1 XLM` base reserve and only sends `0.5 XLM` for Soroban tx fees.
+- **Silent Signing & Automatic Cleanup:** Subsequent actions (`claim_savings`, `attest_buyer_delivery`, `claim_refund`) sign automatically with the ephemeral key. Once a buyer's leg reaches a terminal state, the app automatically sweeps remaining TUSDC back to the parent wallet, runs `accountMerge` (revoking sponsorship and returning leftover XLM), and wipes the ephemeral secret from `localStorage`.
+
+### 3. Hangr-Style Spatial UI & Role-Scoped Field Pad (`web/`)
+- **Landing Page (`/`):** Minimalist Hangr-inspired editorial landing page (`web/index.html`, `web/src/landing.css`) introducing the protocol and launching directly into `/app.html`.
+- **Isometric Neighborhood Map (`/app.html`):** Interactive isometric corridor canvas showing origin/destination zones, concentric Core/Outer rings, smaller landmark buildings, live Supplier → Destination distance trunk, and clickable buyer drop-off pins with live on-chain deposit quotes.
+- **Borderless Field Pad Chat (`web/src/app.js`):** Hangr-style borderless conversational feed wired directly to Soroban contract state, with **role-scoped views**:
+  - **Supplier / Distributor:** Full corridor oversight across all buyers, escrow totals, and live transaction feed.
+  - **Rider:** Pickup confirmation and active drop-off checklist.
+  - **Buyer:** Focused strictly on their own payment, freight savings, ephemeral wallet status, and next eligible action (delivery confirmation stays gated until rider pickup).
+- **1-Click Testnet Sandbox + Freighter:** Spin up 6 Friendbot-funded Testnet actors (Supplier, Rider, Distributor, Buyers 1–3) in seconds or toggle to **Freighter Wallet** for real browser-wallet signing. Supports up to `500` buyers per stash.
+
+---
+
+## Gas & Scaling Profile
+
+| Metric | Cost / Behavior |
+| --- | --- |
+| Per-buyer full lifecycle (direct wallet) | ~`0.033 – 0.060 XLM` (~`$0.005 – $0.009` @ `$0.15/XLM`) |
+| Per-buyer full lifecycle (sponsored ephemeral wallet) | ~`0.045 – 0.080 XLM` (~`$0.007 – $0.012` @ `$0.15/XLM`) |
+| 20-buyer stash all-in (including all savings refunds & merges) | ~`1.0 – 1.6 XLM` (~`$0.15 – $0.24` @ `$0.15/XLM`) |
+| Scaling complexity (`join`, `lock`, `claim_savings`, `attest`, `refund`) | **Strict `O(1)`** — flat per-tx gas from `N = 1` to `N = 500+` |
+| Permanently locked XLM per ephemeral wallet | **`0 XLM`** (sponsored reserve freed + fee buffer returned on `accountMerge`) |
 
 ---
 
 ## Architecture
 
-```
+```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│                       Hangr Stash Web UI (web/)                      │
-│  Vite + Vanilla JS · @stellar/stellar-sdk · @stellar/freighter-api   │
-│  · 1-Click 6-Actor Testnet Sandbox (Friendbot) + Freighter Wallet    │
-│  · SVG Concentric Geo-Fence Map + Dynamic Deposit Curve Chart        │
+│                       Hangr Stash Web App (web/)                     │
+│  / (Landing Page)  ·  /app.html (Isometric Map + Field Pad Chat)     │
+│  · 6-Actor Friendbot Sandbox + Freighter Wallet                      │
+│  · Sponsored Ephemeral Session Wallets (CAP-33 + accountMerge)       │
 │  · WebAuthn ES256 / P-256 Passkey Registration & Signing             │
 └─────────────────────────────────┬────────────────────────────────────┘
                                   │ Soroban RPC (Testnet)
 ┌─────────────────────────────────▼────────────────────────────────────┐
 │                Soroban Smart Contracts (contracts/)                  │
 │  ┌──────────────────────────────┐  ┌──────────────────────────────┐  │
-│  │ stash (Zero-Admin Escrow)    │  │ test_usdc (TUSDC Token)      │  │
+│  │ stash (O(1) Zero-Admin)      │  │ test_usdc (TUSDC Token)      │  │
 │  │ · create_stash               │  │ · initialize / mint          │  │
 │  │ · quote_delivery_deposit     │  │ · balance / transfer         │  │
-│  │ · join_and_fund              │  │ · approve / transfer_from    │  │
-│  │ · lock_stash (permissionless)│  └──────────────────────────────┘  │
-│  │ · claim_savings              │                                    │
-│  │ · attest_origin_handover     │  On-chain Cryptography:            │
-│  │ · release_origin_handover    │  · Soroban native secp256r1_verify │
-│  │ · attest_buyer_delivery      │    for WebAuthn P-256 assertions   │
-│  │ · attest_buyer_delivery_     │  · Domain-separated SHA-256        │
-│  │   passkey (P-256 / WebAuthn) │    challenge + replay nonce        │
-│  │ · release_buyer_delivery     │                                    │
-│  │ · claim_refund               │                                    │
+│  │ · join_and_fund (O(1))       │  │ · approve / transfer_from    │  │
+│  │ · lock_stash (O(1), 0 loops) │  └──────────────────────────────┘  │
+│  │ · claim_savings (O(1))       │                                    │
+│  │ · attest_origin_handover     │  Storage & Crypto:                 │
+│  │ · attest_buyer_delivery      │  · DataKey::BuyerLeg(id, addr)     │
+│  │ · attest_buyer_delivery_     │  · DataKey::BuyerAt(id, idx)       │
+│  │   passkey (secp256r1_verify) │  · get_buyer_leg / get_buyers_page │
+│  │ · claim_refund (O(1))        │  · Domain-separated SHA-256 nonce  │
 │  └──────────────────────────────┘                                    │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-### Zero-Admin Security Invariants
-- No admin key, no pause switch, no upgrade hook, no arbitrary withdrawal function.
-- `lock_stash`, `release_origin_handover`, and `release_buyer_delivery` are **100% permissionless** once their on-chain conditions are met.
-- Exact accounting invariant: `sum(goods_released + delivery_released + savings_refunded + claim_refunds) == total_deposited`, draining every completed or resolved stash to **`0.00 TUSDC`**.
-- Replay-protected WebAuthn passkey challenges bound to `(network_id, contract_address, stash_id, buyer, passkey_nonce)`.
-- All 32 contract error codes are explicitly documented in [`errors.md`](./errors.md) and mapped in [`web/src/errors.js`](./web/src/errors.js).
-
 ---
 
-## Judge Quickstart (2-Minute Live Testnet Demo)
+## Quickstart (Run Locally)
 
-### Option A — Live Hosted UI (GitHub Pages)
-Open the deployed UI at **`https://openhangr.github.io/hangr-stash-protocol/`** *(once GitHub Pages is enabled in repo Settings → Pages → Source: GitHub Actions)*.
-
-### Option B — Run Locally
 ```bash
 git clone https://github.com/openhangr/hangr-stash-protocol.git
 cd hangr-stash-protocol/web
 npm install
 npm run dev
-# Opens http://localhost:5173
+# Landing page: http://localhost:5173/
+# Field Pad app: http://localhost:5173/app.html
 ```
 
-### Walkthrough (No Wallet Extension Required)
-1. **Inspect Live Stash #1**: On load, the app reads completed **Stash #1** directly from Stellar Testnet (`0.00 TUSDC` contract balance, 3 settled buyer legs).
-2. **Setup Sandbox Actors**: Click **"Setup 6 Testnet Actors"** in the top bar (funds Supplier, Rider, Distributor, and Buyers 1–3 via Stellar Friendbot in ~5 seconds). Switch to each Buyer and click **"Mint 1,000 TUSDC"**.
-3. **Create a Stash**: Open **Create Stash**, pick the **CrossWard (Gikomba → Kilimani)** preset, and submit `create_stash`.
-4. **Geo-Fence Quote & Dynamic Pooling**:
-   - Click inside the Core/Outer rings on the SVG map to preview live on-chain `quote_delivery_deposit`.
-   - Join as **Buyer 1** (Core, `100%` deposit), **Buyer 2** (Core, `75%` deposit — optionally check **"Register Device Passkey"**), and **Buyer 3** (Outer `1.5×` ring) → stash **auto-locks**.
-   - Click **"Claim Savings"** for each buyer to reclaim exact over-deposits.
-5. **Progressive Settlement & Passkey Attestation**:
-   - Switch to **Rider** → **Attest Origin Handover** → anyone clicks **Release Goods to Supplier**.
-   - Switch to **Buyer 2** → click **"Attest Delivery (Device Passkey)"** (Touch ID / platform authenticator signs the on-chain Soroban P-256 challenge) → click **Release Delivery Payout**.
-   - Complete remaining buyer legs and watch the live escrow balance drain to **`0.00 TUSDC`** (`Completed`).
-6. **Grace Window & Refund Safety**: Use the **Fast Demo (Short Deadlines)** preset to observe the live countdown across `Pooling → Locked → Grace Window → Hard Cutoff` and test `claim_refund` → `PartiallySettled`.
-
-> You can also switch the top-bar toggle to **Freighter Wallet** at any time to sign with a real Stellar Testnet browser wallet.
+### 2-Minute Testnet Walkthrough
+1. Open **`/app.html`** and click **Setup Sandbox** in the top bar (funds 6 Testnet actors via Friendbot).
+2. Switch to **Supplier**, open the **New Stash** composer, pick **Gikomba → Kilimani**, and create a stash.
+3. Switch to **Buyer 1**, **Buyer 2**, and **Buyer 3**: click the map to pin inside Core/Outer rings, leave **Ephemeral session wallet** enabled (sponsored `0.5 XLM` + auto-sweep), and join until the stash **auto-locks**.
+4. Claim freight savings as each buyer.
+5. Switch to **Rider** → **Confirm Pickup** (releases `0` funds, unlocks delivery).
+6. Switch to each **Buyer** → **Confirm Delivery** (wallet or device passkey) → watch goods auto-release to Supplier, freight auto-release to Rider & Distributor, and ephemeral wallets automatically sweep TUSDC + merge XLM back to the parent wallet.
 
 ---
 
-## Running Smart Contract Tests
+## Running Smart Contract Tests & Build
 
-Requires Rust + `wasm32v1-none` target (`rustup target add wasm32v1-none`).
+Requires Rust + `wasm32v1-none` target (`rustup target add wasm32v1-none`) and Stellar CLI.
 
 ```bash
-# Run all 17 Soroban contract unit & invariant tests
+# Run all 17 Rust unit, invariant, and 60-buyer O(1) scale tests
 cargo test
 
-# Build optimized Soroban WASM artifacts
-cargo build --target wasm32v1-none --release
+# Build optimized Soroban WASM
+stellar contract build --package hangr-stash
 ```
 
-### Test Coverage (`contracts/stash/src/test.rs`)
-17 passing tests covering:
-- Concentric geo-fence math (`Core`, `Outer`, `OutsideGeoFence` rejection)
-- Dynamic deposit curve (`100% → 75% → 60% → 50% → ... → 33.34%` floor, Outer `1.5×` cap)
+### Test Suite (`contracts/stash/src/test.rs` — 17 Passing)
+- Concentric geo-fence math (`Core`, `Outer`, `OutsideGeoFence`)
+- Dynamic deposit curve & exact stroop-level remainder dust conservation
 - Auto-lock, solo fallback, and underfunded cancellation
-- Weighted delivery fee finalization & `claim_savings`
-- Origin handover & progressive per-buyer "Receive & Pay" release splits
+- Zero-hold origin handover + atomic per-buyer delivery settlement (goods → Supplier, freight → Rider + Distributor)
 - Native Soroban `secp256r1_verify` WebAuthn P-256 passkey attestation & replay protection
-- Two-phase grace window (`RefundNotAvailableDuringGrace`) and hard cutoff (`DeliveryWindowClosed`, `PartiallySettled`, `Cancelled`)
-- Zero-residual-balance invariant across full and partial settlements
+- Two-phase grace window and hard cutoff refunds (`PartiallySettled`, `Cancelled`)
+- **60-buyer O(1) scale test** (`test_scale_60_buyers_o1_lock_pagination_and_zero_residual`): mixed Core/Outer pool, O(1) auto-lock, paginated `get_buyers_page` reads, exact freight split, and `0` residual escrow
 
 ---
 
@@ -143,30 +172,28 @@ cargo build --target wasm32v1-none --release
 ```text
 hangr-stash-protocol/
 ├── contracts/
-│   ├── stash/                  # Core Soroban collective settlement contract (Rust)
+│   ├── stash/                  # O(1) Soroban collective settlement contract (Rust)
 │   │   └── src/
-│   │       ├── lib.rs          # 14 contract entrypoints + secp256r1 WebAuthn verification
-│   │       ├── types.rs        # Stash, BuyerLeg, GeoPoint, DeliveryRing, Scope, Status
-│   │       ├── geo.rs          # Fixed-point integer haversine/equirectangular geo-fencing
+│   │       ├── lib.rs          # 15 contract entrypoints + lazy O(1) math + secp256r1
+│   │       ├── types.rs        # StashAgreement (O(1) counters), BuyerLeg, DataKey
+│   │       ├── geo.rs          # Fixed-point integer geo-fencing
 │   │       ├── errors.rs       # 32 explicit StashError variants
-│   │       └── test.rs         # 17 unit & end-to-end invariant tests
+│   │       └── test.rs         # 17 unit, invariant & 60-buyer scale tests
 │   └── test_usdc/              # Testnet TUSDC SEP-41 token with permissionless mint
 ├── web/                        # Standalone Vite + Vanilla JS Testnet dApp
-│   ├── src/
-│   │   ├── config.js           # Testnet contract IDs & RPC config
-│   │   ├── soroban.js          # Soroban RPC client + 14 contract bindings
-│   │   ├── wallet.js           # 6-actor Friendbot Sandbox + Freighter Wallet adapter
-│   │   ├── passkey.js          # WebAuthn ES256/P-256 SPKI + low-s 64-byte signature codec
-│   │   ├── presets.js          # CrossWard, CrossRegion, CrossCountry & Fast Demo presets
-│   │   ├── errors.js           # Human-readable mapping for all 32 StashError codes
-│   │   └── components/         # geoMap, createStash, poolingPanel, fulfillmentPanel, timelineBar
-│   └── vite.config.js
-├── deployments/testnet.json    # Deployed contract IDs, WASM hashes, & Stash #1 smoke tx hashes
-├── .github/workflows/          # GitHub Pages auto-deployment workflow
+│   ├── index.html              # Minimalist Hangr landing page (/)
+│   ├── app.html                # Spatial Map + Field Pad app (/app.html)
+│   └── src/
+│       ├── app.js              # Isometric map, role-scoped Field Pad, ephemeral flows
+│       ├── config.js           # Testnet contract IDs & RPC config
+│       ├── soroban.js          # Soroban RPC client, pagination, CAP-33 sponsorship
+│       ├── wallet.js           # 6-actor Sandbox, Freighter, ephemeral wallet store
+│       ├── passkey.js          # WebAuthn ES256/P-256 SPKI + low-s 64-byte codec
+│       ├── presets.js          # CrossWard, CrossRegion, CrossCountry & Fast Demo presets
+│       └── errors.js           # Human-readable mapping for all 32 StashError codes
+├── deployments/testnet.json    # Deployed contract IDs & WASM hashes
 ├── errors.md                   # Complete 32-code contract error catalog
-├── implementation.md           # Contract implementation tracker
-├── ui.md                       # 5-phase Web UI architecture & checklist
-└── DEMO_SCRIPT.md              # 2.5-minute hackathon demo video script
+└── DEMO_SCRIPT.md              # Hackathon demo walkthrough script
 ```
 
 ---

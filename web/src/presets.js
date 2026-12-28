@@ -193,18 +193,52 @@ export function getSamplePinsForZone(zone) {
   return [
     {
       id: 'core',
-      label: 'Core Pin (1.0x)',
+      label: 'Standard Zone (1.0x)',
       ...offsetMetersToCoords(zone, coreDist * 0.7, coreDist * 0.7),
     },
     {
       id: 'outer',
-      label: `Outer Pin (${(zone.outer_fee_bps / 10_000).toFixed(2)}x)`,
+      label: `Extended Zone (${(zone.outer_fee_bps / 10_000).toFixed(1)}x)`,
       ...offsetMetersToCoords(zone, -outerDist * 0.85, outerDist * 0.52),
     },
     {
       id: 'outside',
-      label: 'Outside Fence (Reject)',
+      label: 'Outside Area',
       ...offsetMetersToCoords(zone, outsideDist * 0.8, -outsideDist * 0.6),
     },
   ];
+}
+
+/**
+ * Infers a human-friendly route name (e.g. "Gikomba → Kilimani") from a stash's coordinates.
+ */
+export function inferRouteName(stash) {
+  if (!stash) return 'Group Order';
+  const match = CORRIDOR_PRESETS.find((p) => {
+    const dToLat = Math.abs(p.to_zone.lat_e6 - stash.to_zone.lat_e6);
+    const dToLon = Math.abs(p.to_zone.lon_e6 - stash.to_zone.lon_e6);
+    const dFromLat = Math.abs(p.from_zone.lat_e6 - stash.from_zone.lat_e6);
+    const dFromLon = Math.abs(p.from_zone.lon_e6 - stash.from_zone.lon_e6);
+    return dToLat < 50_000 && dToLon < 50_000 && dFromLat < 50_000 && dFromLon < 50_000;
+  });
+  if (match) {
+    const parts = match.name.split('·');
+    if (parts.length > 1) {
+      return parts[1].trim().replace(/\s*\(.*\)$/, '');
+    }
+    return match.name;
+  }
+  const scopeNames = {
+    CrossWard: 'Local Run',
+    CrossRegion: 'Regional Run',
+    CrossCountry: 'Cross-Border Run',
+  };
+  return `${scopeNames[stash.scope] || 'Group Run'} #${stash.id}`;
+}
+
+export function friendlyScopeLabel(scope) {
+  if (scope === 'CrossWard') return 'Local delivery';
+  if (scope === 'CrossRegion') return 'Regional delivery';
+  if (scope === 'CrossCountry') return 'Cross-border delivery';
+  return scope || 'Group delivery';
 }

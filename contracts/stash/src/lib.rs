@@ -16,6 +16,7 @@ use crate::types::{BuyerLeg, DataKey, GeoZone, StashAgreement, StashScope, Stash
 
 const BPS_DENOMINATOR: i128 = 10_000;
 const MIN_DEPOSIT_BPS: i128 = 3_334;
+const MAX_BUYERS_PAGE_LIMIT: u32 = 100;
 
 #[contract]
 pub struct StashContract;
@@ -87,8 +88,11 @@ impl StashContract {
             total_goods: 0,
             total_delivery_deposited: 0,
             origin_handover_attested: false,
-            origin_handover_released: false,
-            buyers: Vec::new(&env),
+            buyer_count: 0,
+            outer_count: 0,
+            total_weight: 0,
+            attested_count: 0,
+            released_count: 0,
             status: StashStatus::Pooling,
         };
 
@@ -104,8 +108,8 @@ impl StashContract {
 
     /// 2. Join a pooling Stash within the destination geo-fence and deposit
     /// `goods_amount + delivery_deposit`, where `delivery_deposit` is computed
-    /// on-chain from the dynamic pooling curve (`quote_delivery_deposit`).
-    /// Auto-locks if `max_buyers` is reached and `total_delivery_deposited >= rider_base_fee`.
+    /// on-chain in O(1) from the dynamic pooling curve (`quote_delivery_deposit`).
+    /// Auto-locks in O(1) if `max_buyers` is reached and `total_delivery_deposited >= rider_base_fee`.
     #[allow(clippy::too_many_arguments)]
     pub fn join_and_fund(
         env: Env,
@@ -125,18 +129,17 @@ impl StashContract {
         if env.ledger().timestamp() > stash.pooling_deadline {
             return Err(StashError::PoolingClosed);
         }
-        if stash.buyers.len() >= stash.max_buyers {
+        if stash.buyer_count >= stash.max_buyers {
             return Err(StashError::StashFull);
         }
         if goods_amount <= 0 {
             return Err(StashError::InvalidAmount);
         }
 
-        // Prevent duplicate buyer entries.
-        for leg in stash.buyers.iter() {
-            if leg.buyer == buyer {
-                return Err(StashError::BuyerAlreadyJoined);
-            }
+        // O(1) duplicate buyer check.
+        let leg_key = DataKey::BuyerLeg(stash_id, buyer.clone());
+        if env.storage().persistent().has(&leg_key) {
+            return Err(StashError::BuyerAlreadyJoined);
         }
 
         // If a passkey public key is provided, require uncompressed SEC1 prefix (0x04).
@@ -148,9 +151,10 @@ impl StashContract {
 
         let ring = classify_point(&stash.to_zone, lat_e6, lon_e6)?;
         let in_outer_ring = ring == Ring::Outer;
+        let buyer_index = stash.buyer_count;
         let delivery_deposit = compute_delivery_deposit(
             stash.rider_base_fee,
-            stash.buyers.len(),
+            buyer_index,
             in_outer_ring,
             stash.to_zone.outer_fee_bps,
         )?;
@@ -168,12 +172,35 @@ impl StashContract {
             .checked_add(delivery_deposit)
             .ok_or(StashError::MathOverflow)?;
 
+        let weight: u64 = if in_outer_ring {
+            stash.to_zone.outer_fee_bps as u64
+        } else {
+            BPS_DENOMINATOR as u64
+        };
+        let new_total_weight = stash
+            .total_weight
+            .checked_add(weight)
+            .ok_or(StashError::MathOverflow)?;
+        let new_buyer_count = stash
+            .buyer_count
+            .checked_add(1)
+            .ok_or(StashError::MathOverflow)?;
+        let new_outer_count = if in_outer_ring {
+            stash
+                .outer_count
+                .checked_add(1)
+                .ok_or(StashError::MathOverflow)?
+        } else {
+            stash.outer_count
+        };
+
         // Pull combined goods + delivery deposit into the contract.
         let token_client = token::Client::new(&env, &stash.token);
         token_client.transfer(&buyer, &env.current_contract_address(), &total_deposit);
 
-        stash.buyers.push_back(BuyerLeg {
-            buyer,
+        let leg = BuyerLeg {
+            index: buyer_index,
+            buyer: buyer.clone(),
             lat_e6,
             lon_e6,
             in_outer_ring,
@@ -185,12 +212,21 @@ impl StashContract {
             delivery_released: false,
             refunded: false,
             passkey_pk,
-        });
+        };
+
+        env.storage().persistent().set(&leg_key, &leg);
+        env.storage()
+            .persistent()
+            .set(&DataKey::BuyerAt(stash_id, buyer_index), &buyer);
+
         stash.total_goods = new_total_goods;
         stash.total_delivery_deposited = new_total_delivery;
+        stash.buyer_count = new_buyer_count;
+        stash.outer_count = new_outer_count;
+        stash.total_weight = new_total_weight;
 
-        // Auto-lock when full and delivery pool covers rider_base_fee.
-        if stash.buyers.len() == stash.max_buyers
+        // O(1) auto-lock when full and delivery pool covers rider_base_fee.
+        if stash.buyer_count == stash.max_buyers
             && stash.total_delivery_deposited >= stash.rider_base_fee
         {
             finalize_lock(&mut stash)?;
@@ -200,8 +236,8 @@ impl StashContract {
         Ok(stash.status)
     }
 
-    /// 3. Permissionlessly lock a Stash once full or after `pooling_deadline`.
-    /// Transitions to `Locked` (computing weighted per-buyer delivery fees) if
+    /// 3. Permissionlessly lock a Stash in O(1) once full or after `pooling_deadline`.
+    /// Transitions to `Locked` (finalizing lazy per-buyer fee parameters) if
     /// `total_delivery_deposited >= rider_base_fee`, or `Cancelled` after deadline
     /// if the delivery pool fell short.
     pub fn lock_stash(env: Env, stash_id: u64) -> Result<StashStatus, StashError> {
@@ -211,7 +247,7 @@ impl StashContract {
         }
 
         let now = env.ledger().timestamp();
-        let is_full = stash.buyers.len() >= stash.max_buyers;
+        let is_full = stash.buyer_count >= stash.max_buyers;
 
         if !is_full && now <= stash.pooling_deadline {
             return Err(StashError::PoolingNotEnded);
@@ -232,35 +268,34 @@ impl StashContract {
     }
 
     /// 4. Claim excess delivery deposit (`delivery_deposit - actual_delivery_fee`)
-    /// immediately after the Stash is locked.
+    /// immediately after the Stash is locked (O(1)).
     pub fn claim_savings(env: Env, stash_id: u64, buyer: Address) -> Result<i128, StashError> {
         buyer.require_auth();
 
-        let mut stash = load_stash(&env, stash_id)?;
+        let stash = load_stash(&env, stash_id)?;
         match stash.status {
             StashStatus::Locked | StashStatus::Completed | StashStatus::PartiallySettled => {}
             _ => return Err(StashError::InvalidStatus),
         }
 
-        let idx = find_buyer_index(&stash.buyers, &buyer).ok_or(StashError::BuyerNotFound)?;
-        let mut leg = stash.buyers.get(idx).ok_or(StashError::BuyerNotFound)?;
-
+        let mut leg = load_buyer_leg(&env, stash_id, &buyer)?;
         if leg.savings_claimed {
             return Err(StashError::SavingsAlreadyClaimed);
         }
 
+        let actual_fee = compute_actual_delivery_fee(&stash, &leg)?;
         let excess = leg
             .delivery_deposit
-            .checked_sub(leg.actual_delivery_fee)
+            .checked_sub(actual_fee)
             .ok_or(StashError::MathOverflow)?;
         if excess <= 0 {
             return Err(StashError::NoSavingsToClaim);
         }
 
         // Checks-effects-interactions: mark claimed and persist before token transfer.
+        leg.actual_delivery_fee = actual_fee;
         leg.savings_claimed = true;
-        stash.buyers.set(idx, leg);
-        save_stash(&env, &stash);
+        save_buyer_leg(&env, stash_id, &leg);
 
         let token_client = token::Client::new(&env, &stash.token);
         token_client.transfer(&env.current_contract_address(), &buyer, &excess);
@@ -268,7 +303,8 @@ impl StashContract {
         Ok(excess)
     }
 
-    /// 5. Rider attests that all goods were handed over at the origin zone.
+    /// 5. Rider attests that all goods were picked up from the supplier at the origin zone.
+    /// Releases NO funds; unlocks per-buyer delivery confirmation (O(1)).
     /// Must occur before `grace_deadline`.
     pub fn attest_origin_handover(env: Env, stash_id: u64) -> Result<(), StashError> {
         let mut stash = load_stash(&env, stash_id)?;
@@ -289,46 +325,15 @@ impl StashContract {
         Ok(())
     }
 
-    /// 6. Permissionlessly release `total_goods` to the supplier once origin handover
-    /// has been attested by the rider. Allowed in `Locked` or `PartiallySettled` so
-    /// obligations attested before `grace_deadline` can always be settled.
-    pub fn release_origin_handover(env: Env, stash_id: u64) -> Result<i128, StashError> {
-        let mut stash = load_stash(&env, stash_id)?;
-        match stash.status {
-            StashStatus::Locked | StashStatus::PartiallySettled => {}
-            _ => return Err(StashError::InvalidStatus),
-        }
-        if !stash.origin_handover_attested {
-            return Err(StashError::OriginHandoverNotAttested);
-        }
-        if stash.origin_handover_released {
-            return Err(StashError::OriginHandoverAlreadyReleased);
-        }
-
-        let payout = stash.total_goods;
-
-        // Checks-effects-interactions: update state before transferring tokens.
-        stash.origin_handover_released = true;
-        if stash.status == StashStatus::Locked && all_deliveries_released(&stash.buyers) {
-            stash.status = StashStatus::Completed;
-        }
-        save_stash(&env, &stash);
-
-        if payout > 0 {
-            let token_client = token::Client::new(&env, &stash.token);
-            token_client.transfer(&env.current_contract_address(), &stash.supplier, &payout);
-        }
-
-        Ok(payout)
-    }
-
-    /// 7. Buyer attests receipt of their delivery leg using their Stellar wallet.
+    /// 6. Buyer attests receipt of their delivery leg using their Stellar wallet
+    /// (only after the rider has confirmed pickup) and atomically releases BOTH
+    /// `goods_amount` to the supplier AND `actual_delivery_fee` to the rider and distributor (O(1)).
     /// Must occur before `grace_deadline`.
     pub fn attest_buyer_delivery(
         env: Env,
         stash_id: u64,
         buyer: Address,
-    ) -> Result<(), StashError> {
+    ) -> Result<i128, StashError> {
         buyer.require_auth();
 
         let mut stash = load_stash(&env, stash_id)?;
@@ -338,22 +343,27 @@ impl StashContract {
         if env.ledger().timestamp() > stash.grace_deadline {
             return Err(StashError::DeliveryWindowClosed);
         }
+        if !stash.origin_handover_attested {
+            return Err(StashError::OriginHandoverNotAttested);
+        }
 
-        let idx = find_buyer_index(&stash.buyers, &buyer).ok_or(StashError::BuyerNotFound)?;
-        let mut leg = stash.buyers.get(idx).ok_or(StashError::BuyerNotFound)?;
-
+        let mut leg = load_buyer_leg(&env, stash_id, &buyer)?;
         if leg.delivered_attested {
             return Err(StashError::DeliveryAlreadyAttested);
         }
 
         leg.delivered_attested = true;
-        stash.buyers.set(idx, leg);
-        save_stash(&env, &stash);
-        Ok(())
+        stash.attested_count = stash
+            .attested_count
+            .checked_add(1)
+            .ok_or(StashError::MathOverflow)?;
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
     }
 
-    /// 8. Buyer attests receipt of their delivery leg using a native WebAuthn P-256
-    /// passkey signature verified on-chain via Soroban's `secp256r1_verify`.
+    /// 7. Buyer attests receipt of their delivery leg using a native WebAuthn P-256
+    /// passkey signature verified on-chain via Soroban's `secp256r1_verify` (only after
+    /// the rider has confirmed pickup), and atomically releases BOTH `goods_amount`
+    /// to the supplier AND `actual_delivery_fee` to the rider and distributor (O(1)).
     /// Must occur before `grace_deadline`.
     #[allow(clippy::too_many_arguments)]
     pub fn attest_buyer_delivery_passkey(
@@ -364,7 +374,7 @@ impl StashContract {
         authenticator_data: Bytes,
         client_data_json: Bytes,
         signature: BytesN<64>,
-    ) -> Result<(), StashError> {
+    ) -> Result<i128, StashError> {
         let mut stash = load_stash(&env, stash_id)?;
         if stash.status != StashStatus::Locked {
             return Err(StashError::InvalidStatus);
@@ -372,10 +382,11 @@ impl StashContract {
         if env.ledger().timestamp() > stash.grace_deadline {
             return Err(StashError::DeliveryWindowClosed);
         }
+        if !stash.origin_handover_attested {
+            return Err(StashError::OriginHandoverNotAttested);
+        }
 
-        let idx = find_buyer_index(&stash.buyers, &buyer).ok_or(StashError::BuyerNotFound)?;
-        let mut leg = stash.buyers.get(idx).ok_or(StashError::BuyerNotFound)?;
-
+        let mut leg = load_buyer_leg(&env, stash_id, &buyer)?;
         if leg.delivered_attested {
             return Err(StashError::DeliveryAlreadyAttested);
         }
@@ -417,18 +428,19 @@ impl StashContract {
         let digest = env.crypto().sha256(&signed_payload);
         env.crypto().secp256r1_verify(&pk, &digest, &signature);
 
-        // Effects: record used nonce and mark buyer leg attested.
+        // Effects: record used nonce, mark buyer leg attested, and auto-release goods + freight.
         env.storage().persistent().set(&nonce_key, &true);
         leg.delivered_attested = true;
-        stash.buyers.set(idx, leg);
-        save_stash(&env, &stash);
-        Ok(())
+        stash.attested_count = stash
+            .attested_count
+            .checked_add(1)
+            .ok_or(StashError::MathOverflow)?;
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
     }
 
-    /// 9. Permissionlessly release a buyer's `actual_delivery_fee` to the rider
-    /// and distributor once that buyer has attested delivery. Allowed in `Locked`
-    /// or `PartiallySettled` so deliveries attested before `grace_deadline` can
-    /// always be settled even after other buyers claim refunds.
+    /// 8. Permissionlessly release a buyer's goods + delivery fee if attested and
+    /// not yet released (retained for compatibility; `attest_buyer_delivery` and
+    /// `attest_buyer_delivery_passkey` auto-release atomically).
     pub fn release_buyer_delivery(
         env: Env,
         stash_id: u64,
@@ -440,9 +452,7 @@ impl StashContract {
             _ => return Err(StashError::InvalidStatus),
         }
 
-        let idx = find_buyer_index(&stash.buyers, &buyer).ok_or(StashError::BuyerNotFound)?;
-        let mut leg = stash.buyers.get(idx).ok_or(StashError::BuyerNotFound)?;
-
+        let mut leg = load_buyer_leg(&env, stash_id, &buyer)?;
         if !leg.delivered_attested {
             return Err(StashError::DeliveryNotAttested);
         }
@@ -450,47 +460,17 @@ impl StashContract {
             return Err(StashError::DeliveryAlreadyReleased);
         }
 
-        let fee = leg.actual_delivery_fee;
-        let dist_share = fee
-            .checked_mul(stash.distributor_bps as i128)
-            .ok_or(StashError::MathOverflow)?
-            / BPS_DENOMINATOR;
-        let rider_share = fee
-            .checked_sub(dist_share)
-            .ok_or(StashError::MathOverflow)?;
-
-        // Checks-effects-interactions: persist state before transferring tokens.
-        leg.delivery_released = true;
-        stash.buyers.set(idx, leg);
-        if stash.status == StashStatus::Locked
-            && stash.origin_handover_released
-            && all_deliveries_released(&stash.buyers)
-        {
-            stash.status = StashStatus::Completed;
-        }
-        save_stash(&env, &stash);
-
-        let token_client = token::Client::new(&env, &stash.token);
-        let self_addr = env.current_contract_address();
-        if rider_share > 0 {
-            token_client.transfer(&self_addr, &stash.rider, &rider_share);
-        }
-        if dist_share > 0 {
-            token_client.transfer(&self_addr, &stash.distributor, &dist_share);
-        }
-
-        Ok(fee)
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
     }
 
-    /// 10. Claim eligible refund for a buyer when a Stash is `Cancelled`
-    /// (failed pooling or zero attestations past `grace_deadline`) or
-    /// `PartiallySettled` (some legs attested before `grace_deadline`).
+    /// 9. Claim eligible refund for a buyer in O(1) when a Stash is `Cancelled`
+    /// (failed pooling or zero buyer deliveries confirmed past `grace_deadline`) or
+    /// `PartiallySettled` (some buyer legs delivered before `grace_deadline`).
     pub fn claim_refund(env: Env, stash_id: u64, buyer: Address) -> Result<i128, StashError> {
         buyer.require_auth();
 
         let mut stash = load_stash(&env, stash_id)?;
-        let idx = find_buyer_index(&stash.buyers, &buyer).ok_or(StashError::BuyerNotFound)?;
-        let mut leg = stash.buyers.get(idx).ok_or(StashError::BuyerNotFound)?;
+        let mut leg = load_buyer_leg(&env, stash_id, &buyer)?;
 
         if leg.refunded {
             return Err(StashError::AlreadyRefunded);
@@ -511,7 +491,7 @@ impl StashContract {
                 if now <= stash.grace_deadline {
                     return Err(StashError::DeliveryDeadlineNotPassed);
                 }
-                if !stash.origin_handover_attested && !any_delivery_attested(&stash.buyers) {
+                if stash.attested_count == 0 {
                     stash.status = StashStatus::Cancelled;
                 } else {
                     stash.status = StashStatus::PartiallySettled;
@@ -521,12 +501,18 @@ impl StashContract {
             StashStatus::Completed => return Err(StashError::NothingToRefund),
         }
 
+        let actual_fee = if stash.status == StashStatus::PartiallySettled || leg.savings_claimed {
+            compute_actual_delivery_fee(&stash, &leg)?
+        } else {
+            0
+        };
+
         let refund_amount = match stash.status {
             StashStatus::Cancelled => {
                 // If the buyer already claimed delivery savings while Locked before
-                // zero-attestation expiry, only actual_delivery_fee remains in escrow.
+                // zero-delivery expiry, only actual_delivery_fee remains in escrow.
                 let remaining_delivery = if leg.savings_claimed {
-                    leg.actual_delivery_fee
+                    actual_fee
                 } else {
                     leg.delivery_deposit
                 };
@@ -535,19 +521,21 @@ impl StashContract {
                     .ok_or(StashError::MathOverflow)?
             }
             StashStatus::PartiallySettled => {
-                let unattested_goods = if !stash.origin_handover_attested {
+                // Supplier is paid per-buyer on delivery confirmation, so unattested
+                // buyers recover BOTH their goods_amount and actual_delivery_fee.
+                let unattested_goods = if !leg.delivered_attested {
                     leg.goods_amount
                 } else {
                     0
                 };
                 let unattested_delivery = if !leg.delivered_attested {
-                    leg.actual_delivery_fee
+                    actual_fee
                 } else {
                     0
                 };
                 let unclaimed_savings = if !leg.savings_claimed {
                     leg.delivery_deposit
-                        .checked_sub(leg.actual_delivery_fee)
+                        .checked_sub(actual_fee)
                         .ok_or(StashError::MathOverflow)?
                 } else {
                     0
@@ -568,7 +556,10 @@ impl StashContract {
         // Checks-effects-interactions: mark refunded (and savings settled) before transfer.
         leg.refunded = true;
         leg.savings_claimed = true;
-        stash.buyers.set(idx, leg);
+        if actual_fee > 0 {
+            leg.actual_delivery_fee = actual_fee;
+        }
+        save_buyer_leg(&env, stash_id, &leg);
         save_stash(&env, &stash);
 
         let token_client = token::Client::new(&env, &stash.token);
@@ -577,12 +568,60 @@ impl StashContract {
         Ok(refund_amount)
     }
 
-    /// 11. Read a StashAgreement by ID.
+    /// 11. Read lightweight O(1) StashAgreement metadata by ID.
     pub fn get_stash(env: Env, stash_id: u64) -> Result<StashAgreement, StashError> {
         load_stash(&env, stash_id)
     }
 
-    /// 12. Read the total number of created Stashes.
+    /// 12. Read a single buyer's leg in O(1), with lazy `actual_delivery_fee` populated
+    /// once the Stash is no longer Pooling.
+    pub fn get_buyer_leg(
+        env: Env,
+        stash_id: u64,
+        buyer: Address,
+    ) -> Result<BuyerLeg, StashError> {
+        let stash = load_stash(&env, stash_id)?;
+        let leg = load_buyer_leg(&env, stash_id, &buyer)?;
+        resolve_buyer_leg(&stash, leg)
+    }
+
+    /// 13. Read a paginated slice of BuyerLegs for UI / map / oversight views.
+    /// Capped at `MAX_BUYERS_PAGE_LIMIT` (100) per call so reads stay bounded.
+    pub fn get_buyers_page(
+        env: Env,
+        stash_id: u64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<BuyerLeg>, StashError> {
+        let stash = load_stash(&env, stash_id)?;
+        let mut out = Vec::new(&env);
+        if offset >= stash.buyer_count || limit == 0 {
+            return Ok(out);
+        }
+
+        let capped = if limit > MAX_BUYERS_PAGE_LIMIT {
+            MAX_BUYERS_PAGE_LIMIT
+        } else {
+            limit
+        };
+        let end = offset.saturating_add(capped).min(stash.buyer_count);
+
+        let mut i = offset;
+        while i < end {
+            if let Some(addr) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, Address>(&DataKey::BuyerAt(stash_id, i))
+            {
+                let leg = load_buyer_leg(&env, stash_id, &addr)?;
+                out.push_back(resolve_buyer_leg(&stash, leg)?);
+            }
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// 14. Read the total number of created Stashes.
     pub fn get_stash_count(env: Env) -> u64 {
         env.storage()
             .persistent()
@@ -602,7 +641,7 @@ impl StashContract {
     }
 
     /// View helper: quotes the exact `delivery_deposit` the next joining buyer
-    /// at `(lat_e6, lon_e6)` will pay under the dynamic pooling curve.
+    /// at `(lat_e6, lon_e6)` will pay under the dynamic pooling curve (O(1)).
     pub fn quote_delivery_deposit(
         env: Env,
         stash_id: u64,
@@ -613,13 +652,13 @@ impl StashContract {
         if stash.status != StashStatus::Pooling {
             return Err(StashError::InvalidStatus);
         }
-        if stash.buyers.len() >= stash.max_buyers {
+        if stash.buyer_count >= stash.max_buyers {
             return Err(StashError::StashFull);
         }
         let ring = classify_point(&stash.to_zone, lat_e6, lon_e6)?;
         compute_delivery_deposit(
             stash.rider_base_fee,
-            stash.buyers.len(),
+            stash.buyer_count,
             ring == Ring::Outer,
             stash.to_zone.outer_fee_bps,
         )
@@ -679,6 +718,78 @@ fn compute_delivery_deposit(
     }
 }
 
+/// Computes a buyer's exact finalized `actual_delivery_fee` in O(1) without any loops.
+/// Distributes integer-division remainder dust (+1 stroop to buyers `0..remainder`)
+/// so `sum(actual_delivery_fee) == rider_base_fee` deterministically for any N.
+fn compute_actual_delivery_fee(
+    stash: &StashAgreement,
+    leg: &BuyerLeg,
+) -> Result<i128, StashError> {
+    if stash.buyer_count == 0 || stash.total_weight == 0 {
+        return Err(StashError::InsufficientDeliveryPool);
+    }
+
+    let total_weight = stash.total_weight as i128;
+    let outer_weight = stash.to_zone.outer_fee_bps as i128;
+    let core_count = (stash.buyer_count - stash.outer_count) as i128;
+    let outer_count = stash.outer_count as i128;
+
+    let core_floor = stash
+        .rider_base_fee
+        .checked_mul(BPS_DENOMINATOR)
+        .ok_or(StashError::MathOverflow)?
+        / total_weight;
+    let outer_floor = stash
+        .rider_base_fee
+        .checked_mul(outer_weight)
+        .ok_or(StashError::MathOverflow)?
+        / total_weight;
+
+    let allocated = core_count
+        .checked_mul(core_floor)
+        .ok_or(StashError::MathOverflow)?
+        .checked_add(
+            outer_count
+                .checked_mul(outer_floor)
+                .ok_or(StashError::MathOverflow)?,
+        )
+        .ok_or(StashError::MathOverflow)?;
+
+    let remainder = stash
+        .rider_base_fee
+        .checked_sub(allocated)
+        .ok_or(StashError::MathOverflow)?;
+
+    let base = if leg.in_outer_ring {
+        outer_floor
+    } else {
+        core_floor
+    };
+    let dust = if (leg.index as i128) < remainder { 1 } else { 0 };
+    let fee = base.checked_add(dust).ok_or(StashError::MathOverflow)?;
+
+    if fee > leg.delivery_deposit {
+        return Err(StashError::DeliveryFeeExceedsDeposit);
+    }
+    Ok(fee)
+}
+
+/// Populates lazy `actual_delivery_fee` on a `BuyerLeg` for read views once locked.
+fn resolve_buyer_leg(stash: &StashAgreement, mut leg: BuyerLeg) -> Result<BuyerLeg, StashError> {
+    match stash.status {
+        StashStatus::Locked | StashStatus::Completed | StashStatus::PartiallySettled => {
+            leg.actual_delivery_fee = compute_actual_delivery_fee(stash, &leg)?;
+        }
+        StashStatus::Cancelled => {
+            if stash.total_weight > 0 && stash.total_delivery_deposited >= stash.rider_base_fee {
+                leg.actual_delivery_fee = compute_actual_delivery_fee(stash, &leg)?;
+            }
+        }
+        StashStatus::Pooling => {}
+    }
+    Ok(leg)
+}
+
 fn load_stash(env: &Env, stash_id: u64) -> Result<StashAgreement, StashError> {
     env.storage()
         .persistent()
@@ -692,34 +803,68 @@ fn save_stash(env: &Env, stash: &StashAgreement) {
         .set(&DataKey::Stash(stash.id), stash);
 }
 
-fn find_buyer_index(buyers: &Vec<BuyerLeg>, buyer: &Address) -> Option<u32> {
-    for (i, leg) in buyers.iter().enumerate() {
-        if leg.buyer == *buyer {
-            return Some(i as u32);
-        }
-    }
-    None
+fn load_buyer_leg(env: &Env, stash_id: u64, buyer: &Address) -> Result<BuyerLeg, StashError> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::BuyerLeg(stash_id, buyer.clone()))
+        .ok_or(StashError::BuyerNotFound)
 }
 
-fn all_deliveries_released(buyers: &Vec<BuyerLeg>) -> bool {
-    if buyers.is_empty() {
-        return false;
-    }
-    for leg in buyers.iter() {
-        if !leg.delivery_released {
-            return false;
-        }
-    }
-    true
+fn save_buyer_leg(env: &Env, stash_id: u64, leg: &BuyerLeg) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::BuyerLeg(stash_id, leg.buyer.clone()), leg);
 }
 
-fn any_delivery_attested(buyers: &Vec<BuyerLeg>) -> bool {
-    for leg in buyers.iter() {
-        if leg.delivered_attested {
-            return true;
-        }
+/// Marks a buyer leg as released in O(1), completes the Stash when
+/// `released_count == buyer_count`, persists state, and atomically transfers
+/// `goods_amount` to `supplier` and `actual_delivery_fee` split between `rider`
+/// and `distributor` (checks-effects-interactions).
+fn settle_buyer_delivery_leg(
+    env: &Env,
+    stash: &mut StashAgreement,
+    leg: &mut BuyerLeg,
+) -> Result<i128, StashError> {
+    let goods = leg.goods_amount;
+    let fee = compute_actual_delivery_fee(stash, leg)?;
+    let total_released = goods.checked_add(fee).ok_or(StashError::MathOverflow)?;
+    let dist_share = fee
+        .checked_mul(stash.distributor_bps as i128)
+        .ok_or(StashError::MathOverflow)?
+        / BPS_DENOMINATOR;
+    let rider_share = fee
+        .checked_sub(dist_share)
+        .ok_or(StashError::MathOverflow)?;
+
+    leg.actual_delivery_fee = fee;
+    leg.delivery_released = true;
+    stash.released_count = stash
+        .released_count
+        .checked_add(1)
+        .ok_or(StashError::MathOverflow)?;
+    if stash.status == StashStatus::Locked
+        && stash.buyer_count > 0
+        && stash.released_count == stash.buyer_count
+    {
+        stash.status = StashStatus::Completed;
     }
-    false
+
+    save_buyer_leg(env, stash.id, leg);
+    save_stash(env, stash);
+
+    let token_client = token::Client::new(env, &stash.token);
+    let self_addr = env.current_contract_address();
+    if goods > 0 {
+        token_client.transfer(&self_addr, &stash.supplier, &goods);
+    }
+    if rider_share > 0 {
+        token_client.transfer(&self_addr, &stash.rider, &rider_share);
+    }
+    if dist_share > 0 {
+        token_client.transfer(&self_addr, &stash.distributor, &dist_share);
+    }
+
+    Ok(total_released)
 }
 
 fn compute_passkey_challenge(
@@ -799,83 +944,13 @@ fn client_data_contains_challenge(client_data_json: &Bytes, b64_challenge: &[u8;
     false
 }
 
-/// Computes weighted per-buyer `actual_delivery_fee` summing exactly to `rider_base_fee`
-/// and transitions the Stash to `Locked`.
+/// Transitions the Stash to `Locked` in strictly O(1) time (zero loops).
+/// Per-buyer `actual_delivery_fee` values are computed lazily in O(1) from
+/// `(rider_base_fee, buyer_count, outer_count, total_weight, leg.index)`.
 fn finalize_lock(stash: &mut StashAgreement) -> Result<(), StashError> {
-    let count = stash.buyers.len();
-    if count == 0 {
+    if stash.buyer_count == 0 || stash.total_weight == 0 {
         return Err(StashError::InsufficientDeliveryPool);
     }
-
-    let outer_weight = stash.to_zone.outer_fee_bps as i128;
-    let mut total_weight: i128 = 0;
-    for leg in stash.buyers.iter() {
-        let w = if leg.in_outer_ring {
-            outer_weight
-        } else {
-            BPS_DENOMINATOR
-        };
-        total_weight = total_weight
-            .checked_add(w)
-            .ok_or(StashError::MathOverflow)?;
-    }
-
-    if total_weight <= 0 {
-        return Err(StashError::MathOverflow);
-    }
-
-    // First pass: floor share per buyer.
-    let mut allocated: i128 = 0;
-    for i in 0..count {
-        let mut leg = stash.buyers.get(i).ok_or(StashError::BuyerNotFound)?;
-        let w = if leg.in_outer_ring {
-            outer_weight
-        } else {
-            BPS_DENOMINATOR
-        };
-        let share = stash
-            .rider_base_fee
-            .checked_mul(w)
-            .ok_or(StashError::MathOverflow)?
-            / total_weight;
-
-        if share > leg.delivery_deposit {
-            return Err(StashError::DeliveryFeeExceedsDeposit);
-        }
-
-        leg.actual_delivery_fee = share;
-        allocated = allocated
-            .checked_add(share)
-            .ok_or(StashError::MathOverflow)?;
-        stash.buyers.set(i, leg);
-    }
-
-    // Second pass: assign integer division remainder dust (+1 per buyer with headroom)
-    // so sum(actual_delivery_fee) == rider_base_fee deterministically.
-    let mut remainder = stash
-        .rider_base_fee
-        .checked_sub(allocated)
-        .ok_or(StashError::MathOverflow)?;
-
-    for i in 0..count {
-        if remainder == 0 {
-            break;
-        }
-        let mut leg = stash.buyers.get(i).ok_or(StashError::BuyerNotFound)?;
-        if leg.actual_delivery_fee < leg.delivery_deposit {
-            leg.actual_delivery_fee = leg
-                .actual_delivery_fee
-                .checked_add(1)
-                .ok_or(StashError::MathOverflow)?;
-            stash.buyers.set(i, leg);
-            remainder -= 1;
-        }
-    }
-
-    if remainder != 0 {
-        return Err(StashError::DeliveryFeeExceedsDeposit);
-    }
-
     stash.status = StashStatus::Locked;
     Ok(())
 }

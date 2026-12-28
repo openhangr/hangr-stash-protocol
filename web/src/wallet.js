@@ -8,6 +8,7 @@ import {
 import { CONFIG } from './config.js';
 
 const STORAGE_KEY = 'hangr_stash_sandbox_v1';
+const EPHEMERAL_STORAGE_KEY = 'hangr_stash_ephemeral_v1';
 
 export const SANDBOX_ROLES = [
   { id: 'supplier', label: 'Supplier' },
@@ -131,6 +132,122 @@ export function getFreighterSigner(publicKey) {
       });
       if (res?.error) throw new Error(res.error);
       return typeof res === 'string' ? res : res.signedTxXdr;
+    },
+  };
+}
+
+// ---- Ephemeral Per-Stash Session Wallets ----
+
+function ephemeralKey(stashId, parentPublicKey) {
+  return `${Number(stashId)}:${parentPublicKey}`;
+}
+
+export function loadEphemeralWallets() {
+  try {
+    const raw = localStorage.getItem(EPHEMERAL_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveEphemeralWalletsMap(map) {
+  localStorage.setItem(EPHEMERAL_STORAGE_KEY, JSON.stringify(map));
+}
+
+export function createEphemeralWalletRecord(stashId, parentPublicKey, parentLabel) {
+  const kp = Keypair.random();
+  return {
+    stashId: Number(stashId),
+    parentPublicKey,
+    parentLabel: parentLabel || 'Buyer',
+    publicKey: kp.publicKey(),
+    secret: kp.secret(),
+    status: 'active',
+    createdAt: Date.now(),
+    createTx: null,
+    fundTx: null,
+    sweepTx: null,
+    mergeTx: null,
+    sweptTusdc: '0',
+  };
+}
+
+export function saveEphemeralWallet(record) {
+  if (!record?.stashId || !record?.parentPublicKey) return;
+  const map = loadEphemeralWallets();
+  map[ephemeralKey(record.stashId, record.parentPublicKey)] = record;
+  saveEphemeralWalletsMap(map);
+}
+
+export function getEphemeralWallet(stashId, parentPublicKey) {
+  if (!stashId || !parentPublicKey) return null;
+  const map = loadEphemeralWallets();
+  return map[ephemeralKey(stashId, parentPublicKey)] || null;
+}
+
+export function findEphemeralWalletByAddress(ephemeralPublicKey) {
+  if (!ephemeralPublicKey) return null;
+  const map = loadEphemeralWallets();
+  for (const record of Object.values(map)) {
+    if (record?.publicKey === ephemeralPublicKey) {
+      return record;
+    }
+  }
+  return null;
+}
+
+export function markEphemeralWalletSwept(
+  stashId,
+  parentPublicKey,
+  { sweepTx = null, mergeTx = null, sweptTusdc = '0' } = {}
+) {
+  const map = loadEphemeralWallets();
+  const key = ephemeralKey(stashId, parentPublicKey);
+  const existing = map[key];
+  if (!existing) return null;
+  const updated = {
+    ...existing,
+    status: 'swept',
+    sweepTx: sweepTx || existing.sweepTx || null,
+    mergeTx: mergeTx || existing.mergeTx || null,
+    sweptTusdc: String(sweptTusdc ?? '0'),
+    sweptAt: Date.now(),
+  };
+  delete updated.secret;
+  map[key] = updated;
+  saveEphemeralWalletsMap(map);
+  return updated;
+}
+
+export function clearEphemeralWalletsForParents(parentPublicKeys) {
+  if (!parentPublicKeys?.length) return;
+  const dropSet = new Set(parentPublicKeys);
+  const map = loadEphemeralWallets();
+  let changed = false;
+  for (const [k, rec] of Object.entries(map)) {
+    if (rec && dropSet.has(rec.parentPublicKey)) {
+      delete map[k];
+      changed = true;
+    }
+  }
+  if (changed) saveEphemeralWalletsMap(map);
+}
+
+export function getEphemeralSigner(record) {
+  if (!record?.secret || record.status !== 'active') return null;
+  const kp = Keypair.fromSecret(record.secret);
+  return {
+    publicKey: record.publicKey,
+    parentPublicKey: record.parentPublicKey,
+    label: `${record.parentLabel || 'Buyer'} (Ephemeral)`,
+    mode: 'ephemeral',
+    async signXdr(xdr) {
+      const tx = TransactionBuilder.fromXDR(xdr, CONFIG.networkPassphrase);
+      tx.sign(kp);
+      return tx.toXDR();
     },
   };
 }

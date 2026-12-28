@@ -19,7 +19,7 @@ export const STASH_ERRORS = {
   17: { name: 'SavingsAlreadyClaimed', message: 'This buyer has already claimed their pooling savings.' },
   18: { name: 'NoSavingsToClaim', message: 'No excess delivery deposit left to claim as savings.' },
   19: { name: 'OriginHandoverAlreadyAttested', message: 'Origin handover has already been attested by the rider.' },
-  20: { name: 'OriginHandoverNotAttested', message: 'Rider must attest origin handover before goods payment can be released.' },
+  20: { name: 'OriginHandoverNotAttested', message: 'Rider must confirm pickup before any buyer can confirm delivery.' },
   21: { name: 'OriginHandoverAlreadyReleased', message: 'Goods payment has already been released to the supplier.' },
   22: { name: 'DeliveryAlreadyAttested', message: 'Delivery has already been attested for this buyer.' },
   23: { name: 'DeliveryNotAttested', message: 'Buyer must attest delivery before payout can be released.' },

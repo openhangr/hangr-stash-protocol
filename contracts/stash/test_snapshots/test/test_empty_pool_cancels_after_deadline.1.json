@@ -126,10 +126,18 @@
                 "map": [
                   {
                     "key": {
-                      "symbol": "buyers"
+                      "symbol": "attested_count"
                     },
                     "val": {
-                      "vec": []
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "buyer_count"
+                    },
+                    "val": {
+                      "u32": 0
                     }
                   },
                   {
@@ -239,10 +247,10 @@
                   },
                   {
                     "key": {
-                      "symbol": "origin_handover_released"
+                      "symbol": "outer_count"
                     },
                     "val": {
-                      "bool": false
+                      "u32": 0
                     }
                   },
                   {
@@ -251,6 +259,14 @@
                     },
                     "val": {
                       "u64": "2000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "released_count"
+                    },
+                    "val": {
+                      "u32": 0
                     }
                   },
                   {
@@ -372,6 +388,14 @@
                     },
                     "val": {
                       "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "total_weight"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   }
                 ]

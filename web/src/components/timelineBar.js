@@ -29,6 +29,19 @@ export function formatCountdownLabel(targetSec, nowSec = Math.floor(Date.now() /
   return `${formatDuration(diff)} ago`;
 }
 
+export function formatVerbCountdown(
+  targetSec,
+  nowSec = Math.floor(Date.now() / 1000),
+  futureVerb = 'Closes',
+  pastVerb = 'Closed'
+) {
+  if (!targetSec) return '—';
+  const diff = targetSec - nowSec;
+  if (diff > 0) return `${futureVerb} in ${formatDuration(diff)}`;
+  if (diff === 0) return `${futureVerb} now`;
+  return `${pastVerb} ${formatDuration(diff)} ago`;
+}
+
 /**
  * Mirrors the exact on-chain refund logic in `contracts/stash/src/lib.rs::claim_refund`.
  */
@@ -66,8 +79,7 @@ export function computeRefundBreakdown(stash, buyerLeg, nowSec = Math.floor(Date
     projectedStatus = 'Cancelled';
   } else if (stash.status === 'Locked') {
     eligibleNow = nowSec > stash.grace_deadline;
-    const anyAttested =
-      stash.origin_handover_attested || stash.buyers.some((b) => b.delivered_attested);
+    const anyAttested = stash.buyers.some((b) => b.delivered_attested);
     projectedStatus = anyAttested ? 'PartiallySettled' : 'Cancelled';
   } else if (stash.status === 'Cancelled') {
     eligibleNow = true;
@@ -97,7 +109,7 @@ export function computeRefundBreakdown(stash, buyerLeg, nowSec = Math.floor(Date
           : 0n;
     }
   } else if (projectedStatus === 'PartiallySettled') {
-    goods = stash.origin_handover_attested ? 0n : buyerLeg.goods_amount;
+    goods = buyerLeg.delivered_attested ? 0n : buyerLeg.goods_amount;
     delivery = buyerLeg.delivered_attested ? 0n : buyerLeg.actual_delivery_fee;
     savings = buyerLeg.savings_claimed
       ? 0n
@@ -125,7 +137,12 @@ export function tickTimelineCountdowns() {
   document.querySelectorAll('[data-countdown-target]').forEach((el) => {
     const target = Number(el.getAttribute('data-countdown-target'));
     if (Number.isFinite(target) && target > 0) {
-      el.textContent = formatCountdownLabel(target, nowSec);
+      const futureVerb = el.getAttribute('data-countdown-future');
+      const pastVerb = el.getAttribute('data-countdown-past');
+      el.textContent =
+        futureVerb && pastVerb
+          ? formatVerbCountdown(target, nowSec, futureVerb, pastVerb)
+          : formatCountdownLabel(target, nowSec);
     }
   });
 }

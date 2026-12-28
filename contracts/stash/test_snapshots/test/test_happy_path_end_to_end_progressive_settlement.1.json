@@ -338,7 +338,6 @@
       ]
     ],
     [],
-    [],
     [
       [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
@@ -480,6 +479,495 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "BuyerAt"
+                  },
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "u32": 0
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "BuyerAt"
+                  },
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "u32": 1
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "BuyerAt"
+                  },
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "u32": 2
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "BuyerLeg"
+                  },
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "actual_delivery_fee"
+                    },
+                    "val": {
+                      "i128": "200"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "buyer"
+                    },
+                    "val": {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_attested"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_deposit"
+                    },
+                    "val": {
+                      "i128": "700"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_released"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "goods_amount"
+                    },
+                    "val": {
+                      "i128": "1000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "in_outer_ring"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "index"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "lat_e6"
+                    },
+                    "val": {
+                      "i64": "-1289100"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "lon_e6"
+                    },
+                    "val": {
+                      "i64": "36783000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "passkey_pk"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "refunded"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "savings_claimed"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "BuyerLeg"
+                  },
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "actual_delivery_fee"
+                    },
+                    "val": {
+                      "i128": "200"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "buyer"
+                    },
+                    "val": {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_attested"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_deposit"
+                    },
+                    "val": {
+                      "i128": "525"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_released"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "goods_amount"
+                    },
+                    "val": {
+                      "i128": "1200"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "in_outer_ring"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "index"
+                    },
+                    "val": {
+                      "u32": 1
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "lat_e6"
+                    },
+                    "val": {
+                      "i64": "-1292100"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "lon_e6"
+                    },
+                    "val": {
+                      "i64": "36788000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "passkey_pk"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "refunded"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "savings_claimed"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "BuyerLeg"
+                  },
+                  {
+                    "u64": "1"
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "actual_delivery_fee"
+                    },
+                    "val": {
+                      "i128": "300"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "buyer"
+                    },
+                    "val": {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivered_attested"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_deposit"
+                    },
+                    "val": {
+                      "i128": "630"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "delivery_released"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "goods_amount"
+                    },
+                    "val": {
+                      "i128": "800"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "in_outer_ring"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "index"
+                    },
+                    "val": {
+                      "u32": 2
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "lat_e6"
+                    },
+                    "val": {
+                      "i64": "-1278100"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "lon_e6"
+                    },
+                    "val": {
+                      "i64": "36783000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "passkey_pk"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "refunded"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "savings_claimed"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "Stash"
                   },
                   {
@@ -492,305 +980,18 @@
                 "map": [
                   {
                     "key": {
-                      "symbol": "buyers"
+                      "symbol": "attested_count"
                     },
                     "val": {
-                      "vec": [
-                        {
-                          "map": [
-                            {
-                              "key": {
-                                "symbol": "actual_delivery_fee"
-                              },
-                              "val": {
-                                "i128": "200"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "buyer"
-                              },
-                              "val": {
-                                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivered_attested"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivery_deposit"
-                              },
-                              "val": {
-                                "i128": "700"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivery_released"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "goods_amount"
-                              },
-                              "val": {
-                                "i128": "1000"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "in_outer_ring"
-                              },
-                              "val": {
-                                "bool": false
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "lat_e6"
-                              },
-                              "val": {
-                                "i64": "-1289100"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "lon_e6"
-                              },
-                              "val": {
-                                "i64": "36783000"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "passkey_pk"
-                              },
-                              "val": "void"
-                            },
-                            {
-                              "key": {
-                                "symbol": "refunded"
-                              },
-                              "val": {
-                                "bool": false
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "savings_claimed"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            }
-                          ]
-                        },
-                        {
-                          "map": [
-                            {
-                              "key": {
-                                "symbol": "actual_delivery_fee"
-                              },
-                              "val": {
-                                "i128": "200"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "buyer"
-                              },
-                              "val": {
-                                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivered_attested"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivery_deposit"
-                              },
-                              "val": {
-                                "i128": "525"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivery_released"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "goods_amount"
-                              },
-                              "val": {
-                                "i128": "1200"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "in_outer_ring"
-                              },
-                              "val": {
-                                "bool": false
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "lat_e6"
-                              },
-                              "val": {
-                                "i64": "-1292100"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "lon_e6"
-                              },
-                              "val": {
-                                "i64": "36788000"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "passkey_pk"
-                              },
-                              "val": "void"
-                            },
-                            {
-                              "key": {
-                                "symbol": "refunded"
-                              },
-                              "val": {
-                                "bool": false
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "savings_claimed"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            }
-                          ]
-                        },
-                        {
-                          "map": [
-                            {
-                              "key": {
-                                "symbol": "actual_delivery_fee"
-                              },
-                              "val": {
-                                "i128": "300"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "buyer"
-                              },
-                              "val": {
-                                "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivered_attested"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivery_deposit"
-                              },
-                              "val": {
-                                "i128": "630"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "delivery_released"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "goods_amount"
-                              },
-                              "val": {
-                                "i128": "800"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "in_outer_ring"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "lat_e6"
-                              },
-                              "val": {
-                                "i64": "-1278100"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "lon_e6"
-                              },
-                              "val": {
-                                "i64": "36783000"
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "passkey_pk"
-                              },
-                              "val": "void"
-                            },
-                            {
-                              "key": {
-                                "symbol": "refunded"
-                              },
-                              "val": {
-                                "bool": false
-                              }
-                            },
-                            {
-                              "key": {
-                                "symbol": "savings_claimed"
-                              },
-                              "val": {
-                                "bool": true
-                              }
-                            }
-                          ]
-                        }
-                      ]
+                      "u32": 3
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "buyer_count"
+                    },
+                    "val": {
+                      "u32": 3
                     }
                   },
                   {
@@ -900,10 +1101,10 @@
                   },
                   {
                     "key": {
-                      "symbol": "origin_handover_released"
+                      "symbol": "outer_count"
                     },
                     "val": {
-                      "bool": true
+                      "u32": 1
                     }
                   },
                   {
@@ -912,6 +1113,14 @@
                     },
                     "val": {
                       "u64": "2000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "released_count"
+                    },
+                    "val": {
+                      "u32": 3
                     }
                   },
                   {
@@ -1033,6 +1242,14 @@
                     },
                     "val": {
                       "i128": "3000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "total_weight"
+                    },
+                    "val": {
+                      "u64": "35000"
                     }
                   }
                 ]

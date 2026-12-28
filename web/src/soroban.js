@@ -3,6 +3,7 @@ import {
   Address,
   BASE_FEE,
   Contract,
+  Operation,
   TransactionBuilder,
   nativeToScVal,
   rpc,
@@ -47,8 +48,28 @@ export function unwrapEnum(val) {
   return String(val ?? '');
 }
 
-export function normalizeStash(raw) {
+export function normalizeBuyerLeg(b) {
+  if (!b) return null;
+  return {
+    index: Number(b.index ?? 0),
+    buyer: String(b.buyer),
+    lat_e6: Number(b.lat_e6),
+    lon_e6: Number(b.lon_e6),
+    in_outer_ring: Boolean(b.in_outer_ring),
+    goods_amount: BigInt(b.goods_amount),
+    delivery_deposit: BigInt(b.delivery_deposit),
+    actual_delivery_fee: BigInt(b.actual_delivery_fee),
+    savings_claimed: Boolean(b.savings_claimed),
+    delivered_attested: Boolean(b.delivered_attested),
+    delivery_released: Boolean(b.delivery_released),
+    refunded: Boolean(b.refunded),
+    passkey_pk: b.passkey_pk || null,
+  };
+}
+
+export function normalizeStash(raw, buyers = null) {
   if (!raw) return null;
+  const rawBuyers = buyers ?? raw.buyers ?? [];
   return {
     id: Number(raw.id),
     scope: unwrapEnum(raw.scope),
@@ -80,21 +101,12 @@ export function normalizeStash(raw) {
     total_goods: BigInt(raw.total_goods),
     total_delivery_deposited: BigInt(raw.total_delivery_deposited),
     origin_handover_attested: Boolean(raw.origin_handover_attested),
-    origin_handover_released: Boolean(raw.origin_handover_released),
-    buyers: (raw.buyers || []).map((b) => ({
-      buyer: String(b.buyer),
-      lat_e6: Number(b.lat_e6),
-      lon_e6: Number(b.lon_e6),
-      in_outer_ring: Boolean(b.in_outer_ring),
-      goods_amount: BigInt(b.goods_amount),
-      delivery_deposit: BigInt(b.delivery_deposit),
-      actual_delivery_fee: BigInt(b.actual_delivery_fee),
-      savings_claimed: Boolean(b.savings_claimed),
-      delivered_attested: Boolean(b.delivered_attested),
-      delivery_released: Boolean(b.delivery_released),
-      refunded: Boolean(b.refunded),
-      passkey_pk: b.passkey_pk || null,
-    })),
+    buyer_count: Number(raw.buyer_count ?? rawBuyers.length),
+    outer_count: Number(raw.outer_count ?? 0),
+    total_weight: BigInt(raw.total_weight ?? 0),
+    attested_count: Number(raw.attested_count ?? 0),
+    released_count: Number(raw.released_count ?? 0),
+    buyers: rawBuyers.map(normalizeBuyerLeg),
   };
 }
 
@@ -177,11 +189,45 @@ export async function getStashCount() {
   return Number(res || 0);
 }
 
+export async function getBuyerLeg(stashId, buyerAddress) {
+  const raw = await readContract(CONFIG.stashContractId, 'get_buyer_leg', [
+    nativeToScVal(BigInt(stashId), { type: 'u64' }),
+    new Address(buyerAddress).toScVal(),
+  ]);
+  return normalizeBuyerLeg(raw);
+}
+
+export async function getBuyersPage(stashId, offset = 0, limit = 100) {
+  const raw = await readContract(CONFIG.stashContractId, 'get_buyers_page', [
+    nativeToScVal(BigInt(stashId), { type: 'u64' }),
+    nativeToScVal(Number(offset), { type: 'u32' }),
+    nativeToScVal(Number(limit), { type: 'u32' }),
+  ]);
+  return Array.isArray(raw) ? raw.map(normalizeBuyerLeg) : [];
+}
+
 export async function getStash(stashId) {
   const raw = await readContract(CONFIG.stashContractId, 'get_stash', [
     nativeToScVal(BigInt(stashId), { type: 'u64' }),
   ]);
-  return normalizeStash(raw);
+  if (!raw) return null;
+
+  const buyerCount = Number(raw.buyer_count ?? 0);
+  const allBuyers = [];
+  if (buyerCount > 0) {
+    const pageSize = 100;
+    for (let offset = 0; offset < buyerCount; offset += pageSize) {
+      const page = await readContract(CONFIG.stashContractId, 'get_buyers_page', [
+        nativeToScVal(BigInt(stashId), { type: 'u64' }),
+        nativeToScVal(offset, { type: 'u32' }),
+        nativeToScVal(pageSize, { type: 'u32' }),
+      ]);
+      if (Array.isArray(page)) {
+        allBuyers.push(...page);
+      }
+    }
+  }
+  return normalizeStash(raw, allBuyers);
 }
 
 export async function getTokenBalance(address) {
@@ -201,6 +247,112 @@ export async function mintTestUsdc(recipientAddress, amountStroops, signer) {
     ],
     signer
   );
+}
+
+export async function transferTestUsdc(fromAddress, toAddress, amountStroops, signer) {
+  return invokeContract(
+    CONFIG.tokenContractId,
+    'transfer',
+    [
+      new Address(fromAddress).toScVal(),
+      new Address(toAddress).toScVal(),
+      nativeToScVal(BigInt(amountStroops), { type: 'i128' }),
+    ],
+    signer
+  );
+}
+
+/**
+ * Submits one or more classic Stellar operations (e.g. sponsored createAccount, accountMerge)
+ * via Soroban RPC and polls until confirmed on-chain.
+ */
+async function submitClassicOperations(operations, primarySigner, extraSigners = []) {
+  if (!primarySigner?.publicKey || !primarySigner?.signXdr) {
+    throw new Error('No active wallet or signer available.');
+  }
+
+  const account = await server.getAccount(primarySigner.publicKey);
+  const builder = new TransactionBuilder(account, {
+    fee: String(10000 * Math.max(1, operations.length)),
+    networkPassphrase: CONFIG.networkPassphrase,
+  });
+  for (const op of operations) {
+    builder.addOperation(op);
+  }
+  const tx = builder.setTimeout(60).build();
+
+  let signedXdr = await primarySigner.signXdr(tx.toXDR());
+  for (const extra of extraSigners) {
+    if (extra?.signXdr) {
+      signedXdr = await extra.signXdr(signedXdr);
+    }
+  }
+  const signedTx = TransactionBuilder.fromXDR(signedXdr, CONFIG.networkPassphrase);
+
+  const sendRes = await server.sendTransaction(signedTx);
+  if (sendRes.status === 'ERROR') {
+    throw new Error(formatContractError(JSON.stringify(sendRes.errorResult || sendRes)));
+  }
+
+  const hash = sendRes.hash;
+  const maxAttempts = 40;
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    const statusRes = await server.getTransaction(hash);
+    if (statusRes.status === 'SUCCESS') {
+      return { hash, ledger: statusRes.ledger };
+    }
+    if (statusRes.status === 'FAILED') {
+      throw new Error(`Classic Stellar transaction failed on-chain (${hash}).`);
+    }
+  }
+  throw new Error(`Timed out waiting for transaction ${hash}.`);
+}
+
+/**
+ * Creates a brand-new ephemeral Stellar account funded with `startingBalanceXlm` from the parent wallet.
+ * When `ephemeralSigner` is provided, uses Stellar reserve sponsorship
+ * (`beginSponsoringFutureReserves` / `endSponsoringFutureReserves`) so the parent sponsors
+ * the 1 XLM base reserve and only sends minimal XLM (e.g. 0.5 XLM) for Soroban tx fees.
+ */
+export async function createEphemeralAccount(
+  destinationPublicKey,
+  startingBalanceXlm,
+  parentSigner,
+  ephemeralSigner = null
+) {
+  if (ephemeralSigner) {
+    const ops = [
+      Operation.beginSponsoringFutureReserves({
+        sponsoredId: destinationPublicKey,
+      }),
+      Operation.createAccount({
+        destination: destinationPublicKey,
+        startingBalance: String(startingBalanceXlm),
+      }),
+      Operation.endSponsoringFutureReserves({
+        source: destinationPublicKey,
+      }),
+    ];
+    return submitClassicOperations(ops, parentSigner, [ephemeralSigner]);
+  }
+  const op = Operation.createAccount({
+    destination: destinationPublicKey,
+    startingBalance: String(startingBalanceXlm),
+  });
+  return submitClassicOperations([op], parentSigner);
+}
+
+/**
+ * Permanently deletes an ephemeral Stellar account from the ledger via `accountMerge`,
+ * automatically revoking any sponsored base reserve and returning all remaining XLM
+ * directly to `destinationPublicKey`.
+ */
+export async function mergeEphemeralAccount(destinationPublicKey, ephemeralSigner) {
+  const op = Operation.accountMerge({
+    destination: destinationPublicKey,
+  });
+  return submitClassicOperations([op], ephemeralSigner);
 }
 
 /**
@@ -343,7 +495,8 @@ export async function claimSavings(stashId, buyer, signer) {
 }
 
 /**
- * Rider attests origin handover of goods from the Supplier (`rider.require_auth()`).
+ * Rider confirms pickup of goods from the Supplier (`rider.require_auth()`).
+ * Releases NO funds; unlocks per-buyer delivery confirmation.
  */
 export async function attestOriginHandover(stashId, signer) {
   const args = [nativeToScVal(BigInt(stashId), { type: 'u64' })];
@@ -351,26 +504,20 @@ export async function attestOriginHandover(stashId, signer) {
 }
 
 /**
- * Permissionlessly releases `total_goods` to the Supplier once origin handover is attested.
- */
-export async function releaseOriginHandover(stashId, signer) {
-  const args = [nativeToScVal(BigInt(stashId), { type: 'u64' })];
-  const res = await invokeContract(CONFIG.stashContractId, 'release_origin_handover', args, signer);
-  return {
-    ...res,
-    payoutStroops: BigInt(res.retval || 0),
-  };
-}
-
-/**
- * Buyer attests receipt of their delivery leg using their Stellar wallet (`buyer.require_auth()`).
+ * Buyer confirms receipt of their delivery leg using their Stellar wallet (`buyer.require_auth()`),
+ * after rider pickup, and atomically releases BOTH `goods_amount` to Supplier AND
+ * `actual_delivery_fee` to Rider & Distributor.
  */
 export async function attestBuyerDelivery(stashId, buyer, signer) {
   const args = [
     nativeToScVal(BigInt(stashId), { type: 'u64' }),
     new Address(buyer).toScVal(),
   ];
-  return invokeContract(CONFIG.stashContractId, 'attest_buyer_delivery', args, signer);
+  const res = await invokeContract(CONFIG.stashContractId, 'attest_buyer_delivery', args, signer);
+  return {
+    ...res,
+    releasedStroops: BigInt(res.retval || 0),
+  };
 }
 
 /**
@@ -392,7 +539,9 @@ export async function getPasskeyChallenge(stashId, buyer, nonce) {
 
 /**
  * Permissionless relayer submission of a buyer's WebAuthn P-256 delivery attestation.
- * Verified on-chain via Soroban's `env.crypto().secp256r1_verify`.
+ * Verified on-chain via Soroban's `env.crypto().secp256r1_verify` (after rider pickup)
+ * and atomically releases BOTH `goods_amount` to Supplier AND `actual_delivery_fee`
+ * to Rider & Distributor.
  */
 export async function attestBuyerDeliveryPasskey(
   { stashId, buyer, nonce, authenticatorData, clientDataJson, signature64 },
@@ -409,12 +558,21 @@ export async function attestBuyerDeliveryPasskey(
     xdr.ScVal.scvBytes(clientDataJson),
     xdr.ScVal.scvBytes(signature64),
   ];
-  return invokeContract(CONFIG.stashContractId, 'attest_buyer_delivery_passkey', args, signer);
+  const res = await invokeContract(
+    CONFIG.stashContractId,
+    'attest_buyer_delivery_passkey',
+    args,
+    signer
+  );
+  return {
+    ...res,
+    releasedStroops: BigInt(res.retval || 0),
+  };
 }
 
 /**
- * Permissionlessly releases a buyer's `actual_delivery_fee` to Rider & Distributor
- * once that buyer has attested delivery.
+ * Permissionlessly releases a buyer's goods + `actual_delivery_fee` if attested
+ * and not yet released (retained for compatibility).
  */
 export async function releaseBuyerDelivery(stashId, buyer, signer) {
   const args = [
@@ -424,7 +582,7 @@ export async function releaseBuyerDelivery(stashId, buyer, signer) {
   const res = await invokeContract(CONFIG.stashContractId, 'release_buyer_delivery', args, signer);
   return {
     ...res,
-    feeStroops: BigInt(res.retval || 0),
+    releasedStroops: BigInt(res.retval || 0),
   };
 }
 

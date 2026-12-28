@@ -3,11 +3,821 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hangr Stash Protocol — Stellar Testnet</title>
-    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Hangr Stash Protocol — Corridor-Clustered Group Escrow on Stellar</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/landing.css" />
   </head>
   <body>
-    <div id="app"></div>
-    <script type="module" src="/src/main.js"></script>
+    <div class="lp-grain" aria-hidden="true"></div>
+
+    <!-- Top Navigation -->
+    <header class="lp-header">
+      <div class="lp-header-inner">
+        <a href="#top" class="lp-brand" aria-label="Hangr Stash Protocol">
+          <span class="lp-brand-word">Hangr</span>
+          <span class="lp-brand-divider" aria-hidden="true"></span>
+          <span class="lp-brand-tag">STASH PROTOCOL</span>
+        </a>
+
+        <nav class="lp-nav" aria-label="Primary">
+          <a href="#field-pad">Field Pad</a>
+          <a href="#deposit-curve">Deposit Curve</a>
+          <a href="#receive-pay">Receive &amp; Pay</a>
+          <a href="#safety-proof">Safety &amp; Proof</a>
+        </nav>
+
+        <div class="lp-header-actions">
+          <span class="lp-live-pill">
+            <span class="lp-live-dot" aria-hidden="true"></span>
+            Soroban Testnet
+          </span>
+          <a href="./app.html" class="lp-btn lp-btn-primary">Open App →</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- SCENE 1: Hero + Dynamic Field Pad Stage -->
+      <section id="field-pad" class="lp-section lp-hero">
+        <div class="lp-container">
+          <div class="lp-hero-copy">
+            <div class="lp-eyebrow">
+              <span class="lp-live-dot" aria-hidden="true"></span>
+              CORRIDOR-CLUSTERED GROUP ESCROW · NAIROBI GIKOMBA → KILIMANI
+            </div>
+            <h1 class="lp-h1">
+              Stashes form around nearby buyers.
+              <em>Settlement happens on receipt.</em>
+            </h1>
+            <p class="lp-lead">
+              When a buyer at <strong>Location A</strong> and another at
+              <strong>Location A + n</strong> order along the same corridor—and
+              the detour barely pulls the rider off-route—they coalesce into one
+              shared Stash, split freight dynamically, and release funds per
+              doorstep on Soroban.
+            </p>
+            <div class="lp-hero-cta">
+              <a href="./app.html" class="lp-btn lp-btn-primary">Launch Group Delivery App</a>
+              <a href="#safety-proof" class="lp-btn lp-btn-ghost">Inspect Stash #1 Proof</a>
+              <span class="lp-meta-note">Zero admin keys · WebAuthn P-256 · 0.00 TUSDC residual</span>
+            </div>
+          </div>
+
+          <!-- Loaded Scene 1: Hangr Field Pad Stage -->
+          <div class="fp-stage" data-scene="field-pad">
+            <!-- Top utility bar matching Hangr Field Pad -->
+            <div class="fp-topbar">
+              <div class="fp-mode-toggle" role="group" aria-label="Field Pad map mode">
+                <button type="button" class="fp-mode-btn is-active" data-fp-mode="S" title="Stash Corridor View">S</button>
+                <button type="button" class="fp-mode-btn" data-fp-mode="M" title="Detour Metrics & Geo-Fence View">M</button>
+              </div>
+              <div class="fp-corridor-readout" id="fp-readout">
+                <span class="fp-readout-dot"></span>
+                <span id="fp-readout-text">
+                  <strong>Buyer A + B (380m)</strong> · +4% route detour → Coalesced into <strong>Stash #1 (Core 1.0×)</strong>
+                </span>
+              </div>
+              <button type="button" class="fp-watch-btn" id="fp-toggle-panel" aria-expanded="true">
+                <span aria-hidden="true">☆</span>
+                <span id="fp-toggle-label">Watch</span>
+              </button>
+            </div>
+
+            <div class="fp-canvas-grid">
+              <!-- Vignetted Isometric Cartographic Map -->
+              <div class="fp-map-shell">
+                <svg
+                  class="fp-map-svg"
+                  viewBox="0 0 820 520"
+                  role="img"
+                  aria-label="Isometric Nairobi Gikomba to Kilimani corridor showing dynamic user-clustered Stashes"
+                >
+                  <defs>
+                    <!-- Soft paper vignette mask -->
+                    <radialGradient id="fpVignette" cx="50%" cy="50%" r="52%">
+                      <stop offset="68%" stop-color="#f4f2ed" stop-opacity="0" />
+                      <stop offset="92%" stop-color="#f4f2ed" stop-opacity="0.82" />
+                      <stop offset="100%" stop-color="#f4f2ed" stop-opacity="1" />
+                    </radialGradient>
+                    <!-- Isometric building shading -->
+                    <linearGradient id="bldgTop" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="#e9e4da" />
+                      <stop offset="100%" stop-color="#dcd6ca" />
+                    </linearGradient>
+                    <linearGradient id="bldgLeft" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#cfc8ba" />
+                      <stop offset="100%" stop-color="#bfb7a7" />
+                    </linearGradient>
+                    <linearGradient id="bldgRight" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#b5ad9d" />
+                      <stop offset="100%" stop-color="#a29a8a" />
+                    </linearGradient>
+                    <linearGradient id="blueTop" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="#698ca3" />
+                      <stop offset="100%" stop-color="#567991" />
+                    </linearGradient>
+                    <linearGradient id="blueLeft" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#4e7088" />
+                      <stop offset="100%" stop-color="#3f5d73" />
+                    </linearGradient>
+                    <linearGradient id="blueRight" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#3c586d" />
+                      <stop offset="100%" stop-color="#2e4658" />
+                    </linearGradient>
+                  </defs>
+
+                  <!-- Base cartographic ground -->
+                  <rect width="820" height="520" fill="#ece8df" />
+
+                  <!-- Isometric Street Grid -->
+                  <g class="fp-streets" stroke="#f7f5f0" stroke-linecap="round">
+                    <path d="M 40 175 L 780 65" stroke-width="14" />
+                    <path d="M 30 330 L 790 205" stroke-width="18" />
+                    <path d="M 80 465 L 770 340" stroke-width="12" />
+                    <path d="M 155 40 L 295 495" stroke-width="12" />
+                    <path d="M 365 30 L 515 500" stroke-width="15" />
+                    <path d="M 565 40 L 705 485" stroke-width="11" />
+                  </g>
+
+                  <!-- Subtle street centerlines -->
+                  <g stroke="rgba(30,36,33,0.08)" stroke-width="1" stroke-dasharray="4 6">
+                    <path d="M 30 330 L 790 205" />
+                    <path d="M 365 30 L 515 500" />
+                  </g>
+
+                  <!-- Isometric City Blocks (Warm Stone + Hangr Slate-Blue accents) -->
+                  <g class="fp-buildings">
+                    <!-- Top-left block -->
+                    <polygon points="105,120 170,108 195,142 130,154" fill="url(#bldgTop)" />
+                    <polygon points="105,120 130,154 130,210 105,176" fill="url(#bldgLeft)" />
+                    <polygon points="130,154 195,142 195,198 130,210" fill="url(#bldgRight)" />
+
+                    <!-- Mid-left tall block -->
+                    <polygon points="165,205 245,190 278,236 198,251" fill="url(#bldgTop)" />
+                    <polygon points="165,205 198,251 198,325 165,279" fill="url(#bldgLeft)" />
+                    <polygon points="198,251 278,236 278,310 198,325" fill="url(#bldgRight)" />
+
+                    <!-- Slate-blue tower (matching Hangr screenshot) -->
+                    <polygon points="278,96 318,88 336,115 296,123" fill="url(#blueTop)" />
+                    <polygon points="278,96 296,123 296,205 278,178" fill="url(#blueLeft)" />
+                    <polygon points="296,123 336,115 336,197 296,205" fill="url(#blueRight)" />
+
+                    <!-- Central cluster block -->
+                    <polygon points="348,145 432,130 462,175 378,190" fill="url(#bldgTop)" />
+                    <polygon points="348,145 378,190 378,268 348,223" fill="url(#bldgLeft)" />
+                    <polygon points="378,190 462,175 462,253 378,268" fill="url(#bldgRight)" />
+
+                    <!-- Lower-center block -->
+                    <polygon points="300,320 392,302 426,352 334,370" fill="url(#bldgTop)" />
+                    <polygon points="300,320 334,370 334,435 300,385" fill="url(#bldgLeft)" />
+                    <polygon points="334,370 426,352 426,417 334,435" fill="url(#bldgRight)" />
+
+                    <!-- Right slate-blue tower -->
+                    <polygon points="592,226 640,217 664,252 616,261" fill="url(#blueTop)" />
+                    <polygon points="592,226 616,261 616,355 592,320" fill="url(#blueLeft)" />
+                    <polygon points="616,261 664,252 664,346 616,355" fill="url(#blueRight)" />
+
+                    <!-- Upper-right block -->
+                    <polygon points="518,98 594,85 620,124 544,137" fill="url(#bldgTop)" />
+                    <polygon points="518,98 544,137 544,205 518,166" fill="url(#bldgLeft)" />
+                    <polygon points="544,137 620,124 620,192 544,205" fill="url(#bldgRight)" />
+
+                    <!-- Bottom-right block -->
+                    <polygon points="510,362 588,348 614,386 536,400" fill="url(#bldgTop)" />
+                    <polygon points="510,362 536,400 536,448 510,410" fill="url(#bldgLeft)" />
+                    <polygon points="536,400 614,386 614,434 536,448" fill="url(#bldgRight)" />
+                  </g>
+
+                  <!-- Street name labels -->
+                  <g class="fp-street-labels">
+                    <text x="168" y="160" transform="rotate(-9 168 160)">University Way</text>
+                    <text x="392" y="132" transform="rotate(-9 392 132)">Gikomba Corridor</text>
+                    <text x="235" y="340" transform="rotate(-10 235 340)">Kilimani Rd</text>
+                    <text x="530" y="294" transform="rotate(-10 530 294)">Wood Ave</text>
+                    <text x="444" y="420" transform="rotate(-10 444 420)">Ngong Rd</text>
+                  </g>
+
+                  <!-- Dynamic Geo-Fence Rings centered around the Active User Cluster (A + B) -->
+                  <g class="fp-rings">
+                    <!-- Outer 1.5x ring (2-4 km) -->
+                    <ellipse
+                      cx="415"
+                      cy="265"
+                      rx="215"
+                      ry="136"
+                      fill="rgba(180, 83, 9, 0.045)"
+                      stroke="rgba(180, 83, 9, 0.42)"
+                      stroke-width="1.25"
+                      stroke-dasharray="5 5"
+                    />
+                    <!-- Core 1.0x ring (<= 2 km) -->
+                    <ellipse
+                      cx="415"
+                      cy="265"
+                      rx="116"
+                      ry="74"
+                      fill="rgba(13, 159, 110, 0.09)"
+                      stroke="#0d9f6e"
+                      stroke-width="1.5"
+                    />
+                    <!-- Ring Labels -->
+                    <text x="415" y="182" text-anchor="middle" class="fp-ring-label fp-ring-core">
+                      CORE 1.0× RING (≤ 2 KM)
+                    </text>
+                    <text x="415" y="122" text-anchor="middle" class="fp-ring-label fp-ring-outer">
+                      OUTER 1.5× RING (2–4 KM)
+                    </text>
+                  </g>
+
+                  <!-- Shared Corridor Delivery Vector: Origin -> Buyer A -> Buyer B (A+n) -> Buyer C -->
+                  <g class="fp-routes">
+                    <!-- Main coalesced corridor path -->
+                    <path
+                      id="fp-main-route"
+                      d="M 145 278 Q 260 272 372 268 Q 418 264 468 242 Q 528 240 572 325"
+                      fill="none"
+                      stroke="#0d9f6e"
+                      stroke-width="2.6"
+                      stroke-linecap="round"
+                    />
+                    <!-- Rejected off-route detour vector to Buyer D -->
+                    <path
+                      id="fp-rejected-route"
+                      d="M 372 268 Q 270 165 205 92"
+                      fill="none"
+                      stroke="#b91c1c"
+                      stroke-width="1.5"
+                      stroke-dasharray="4 4"
+                      opacity="0.65"
+                    />
+                  </g>
+
+                  <!-- Origin Pin (Gikomba Supplier) -->
+                  <g class="fp-node" data-fp-pin="origin" tabindex="0" role="button" aria-label="Gikomba Supplier Origin">
+                    <circle cx="145" cy="278" r="7" fill="#1e2421" stroke="#f4f2ed" stroke-width="2" />
+                    <g transform="translate(88, 294)">
+                      <rect width="128" height="22" rx="3" fill="rgba(255,255,255,0.92)" stroke="rgba(30,36,33,0.18)" />
+                      <text x="8" y="14.5" class="fp-pill-text">Gikomba · Origin</text>
+                    </g>
+                  </g>
+
+                  <!-- Active User Ring (Blue Hangr indicator) at Buyer A -->
+                  <g class="fp-node is-selected" data-fp-pin="buyer1" tabindex="0" role="button" aria-label="Buyer 1 at Location A">
+                    <circle cx="372" cy="268" r="14" fill="rgba(59, 130, 182, 0.16)" />
+                    <circle cx="372" cy="268" r="7.5" fill="#f4f2ed" stroke="#3b82b6" stroke-width="3" />
+                    <g transform="translate(274, 286)">
+                      <rect width="132" height="22" rx="3" fill="rgba(255,255,255,0.94)" stroke="rgba(30,36,33,0.2)" />
+                      <text x="8" y="14.5" class="fp-pill-text">Buyer 1 · Location A</text>
+                    </g>
+                  </g>
+
+                  <!-- Buyer B (Location A + 380m) with Isometric Green-Topped Stash Box -->
+                  <g class="fp-node" data-fp-pin="buyer2" tabindex="0" role="button" aria-label="Buyer 2 at Location A plus 380 meters">
+                    <!-- Isometric Stash Cube (Hangr signature icon) -->
+                    <g transform="translate(468, 242)">
+                      <polygon points="0,-13 13,-7 0,-1 -13,-7" fill="#0d9f6e" stroke="#1e2421" stroke-width="1.1" />
+                      <polygon points="-13,-7 0,-1 0,11 -13,5" fill="#ffffff" stroke="#1e2421" stroke-width="1.1" />
+                      <polygon points="13,-7 0,-1 0,11 13,5" fill="#e2dfd7" stroke="#1e2421" stroke-width="1.1" />
+                      <line x1="-6" y1="-10" x2="6" y2="-4" stroke="#ffffff" stroke-width="1.1" />
+                    </g>
+                    <g transform="translate(486, 224)">
+                      <rect width="150" height="22" rx="3" fill="rgba(255,255,255,0.94)" stroke="#0d9f6e" />
+                      <text x="8" y="14.5" class="fp-pill-text">Buyer 2 · A + 380m (+4%)</text>
+                    </g>
+                  </g>
+
+                  <!-- Coalesced Stash Hub Box between A & B -->
+                  <g class="fp-node" data-fp-pin="stash1" tabindex="0" role="button" aria-label="Active Stash 1 Cluster">
+                    <circle cx="420" cy="255" r="22" fill="rgba(13, 159, 110, 0.14)" class="fp-pulse" />
+                    <g transform="translate(420, 255) scale(1.15)">
+                      <polygon points="0,-13 13,-7 0,-1 -13,-7" fill="#0d9f6e" stroke="#1e2421" stroke-width="1.1" />
+                      <polygon points="-13,-7 0,-1 0,11 -13,5" fill="#ffffff" stroke="#1e2421" stroke-width="1.1" />
+                      <polygon points="13,-7 0,-1 0,11 13,5" fill="#e2dfd7" stroke="#1e2421" stroke-width="1.1" />
+                    </g>
+                  </g>
+
+                  <!-- Buyer C (Outer 1.5x Ring) -->
+                  <g class="fp-node" data-fp-pin="buyer3" tabindex="0" role="button" aria-label="Buyer 3 in Outer 1.5x ring">
+                    <g transform="translate(572, 325)">
+                      <polygon points="0,-11 11,-6 0,-1 -11,-6" fill="#d97706" stroke="#1e2421" stroke-width="1" />
+                      <polygon points="-11,-6 0,-1 0,9 -11,4" fill="#ffffff" stroke="#1e2421" stroke-width="1" />
+                      <polygon points="11,-6 0,-1 0,9 11,4" fill="#e2dfd7" stroke="#1e2421" stroke-width="1" />
+                    </g>
+                    <g transform="translate(514, 344)">
+                      <rect width="148" height="22" rx="3" fill="rgba(255,255,255,0.92)" stroke="rgba(180,83,9,0.5)" />
+                      <text x="8" y="14.5" class="fp-pill-text">Buyer 3 · Outer 1.5×</text>
+                    </g>
+                  </g>
+
+                  <!-- Buyer D (Off-Route / OutsideGeoFence) -->
+                  <g class="fp-node" data-fp-pin="buyer4" tabindex="0" role="button" aria-label="Off-route buyer rejected by geo-fence">
+                    <circle cx="205" cy="92" r="6.5" fill="#b91c1c" stroke="#f4f2ed" stroke-width="2" />
+                    <g transform="translate(218, 79)">
+                      <rect width="166" height="22" rx="3" fill="rgba(255,255,255,0.92)" stroke="rgba(185,28,28,0.45)" />
+                      <text x="8" y="14.5" class="fp-pill-text fp-pill-danger">Westlands · OutsideGeoFence</text>
+                    </g>
+                  </g>
+
+                  <!-- Metrics overlay (visible when M mode is toggled) -->
+                  <g class="fp-metrics-overlay" id="fp-metrics-overlay" opacity="0">
+                    <rect x="26" y="428" width="330" height="66" rx="3" fill="rgba(244,242,237,0.94)" stroke="rgba(30,36,33,0.2)" />
+                    <text x="40" y="448" class="fp-metric-title">CORRIDOR COALESCING HEURISTIC</text>
+                    <text x="40" y="466" class="fp-metric-body">A → A+n detour Δd = +380m (+4.1% path) ⇒ Same Stash</text>
+                    <text x="40" y="482" class="fp-metric-body">Westlands detour Δd = +5.4km ⇒ Rejected (OutsideGeoFence)</text>
+                  </g>
+
+                  <!-- Soft radial vignette fading map into #f4f2ed paper -->
+                  <rect width="820" height="520" fill="url(#fpVignette)" pointer-events="none" />
+                </svg>
+              </div>
+
+              <!-- Floating Hangr Field Pad Card -->
+              <aside class="fp-card" id="fp-panel" aria-label="Field pad inspector">
+                <div class="fp-card-head">
+                  <h2 class="fp-card-title">Field pad</h2>
+                  <span class="fp-card-status">AUTO-LOCKED</span>
+                </div>
+
+                <div class="fp-now-row">
+                  <span class="fp-now-label">NOW</span>
+                  <span class="fp-now-value">Kilimani Corridor · Stash #1</span>
+                </div>
+
+                <div class="fp-tabs" role="tablist">
+                  <button type="button" class="fp-tab is-active" role="tab" aria-selected="true" data-fp-tab="stashes">
+                    Stashes
+                  </button>
+                  <button type="button" class="fp-tab" role="tab" aria-selected="false" data-fp-tab="chat">
+                    Live chat
+                  </button>
+                </div>
+
+                <!-- Tab 1: Stashes around active users -->
+                <div class="fp-tab-pane is-active" data-fp-pane="stashes">
+                  <div class="fp-summary-line">3 coalesced · 2 Core 1.0× · 1 Outer 1.5× · 1 off-route</div>
+                  <div class="fp-filters" role="group" aria-label="Filter buyers">
+                    <button type="button" class="fp-chip is-active" data-fp-filter="all">All</button>
+                    <button type="button" class="fp-chip" data-fp-filter="core">Core 1.0×</button>
+                    <button type="button" class="fp-chip" data-fp-filter="outer">Outer 1.5×</button>
+                    <button type="button" class="fp-chip" data-fp-filter="blocked">Off-route</button>
+                  </div>
+
+                  <ul class="fp-list" id="fp-buyer-list">
+                    <li class="fp-row is-selected" data-fp-pin="buyer1" data-ring="core" tabindex="0">
+                      <div class="fp-row-top">
+                        <span class="fp-cat"><span class="fp-dot fp-dot-live"></span>CORE 1.0× · LOCATION A</span>
+                        <span class="fp-dist">right here</span>
+                      </div>
+                      <div class="fp-row-main">
+                        <strong>Buyer 1 · Kilimani Rd</strong>
+                        <span class="fp-arrow">→</span>
+                      </div>
+                      <div class="fp-row-sub">Goods $420 · Deposit $60 → $48 settled</div>
+                    </li>
+
+                    <li class="fp-row" data-fp-pin="buyer2" data-ring="core" tabindex="0">
+                      <div class="fp-row-top">
+                        <span class="fp-cat"><span class="fp-dot fp-dot-live"></span>CORE 1.0× · A + 380M</span>
+                        <span class="fp-dist">+4% detour</span>
+                      </div>
+                      <div class="fp-row-main">
+                        <strong>Buyer 2 · Wood Ave</strong>
+                        <span class="fp-arrow">→</span>
+                      </div>
+                      <div class="fp-row-sub">Goods $310 · WebAuthn P-256 Passkey</div>
+                    </li>
+
+                    <li class="fp-row" data-fp-pin="buyer3" data-ring="outer" tabindex="0">
+                      <div class="fp-row-top">
+                        <span class="fp-cat"><span class="fp-dot fp-dot-amber"></span>OUTER 1.5× · RING 2</span>
+                        <span class="fp-dist">1.9km SW</span>
+                      </div>
+                      <div class="fp-row-main">
+                        <strong>Buyer 3 · Yaya Edge</strong>
+                        <span class="fp-arrow">→</span>
+                      </div>
+                      <div class="fp-row-sub">Goods $270 · 1.5× freight weight ($72)</div>
+                    </li>
+
+                    <li class="fp-row fp-row-muted" data-fp-pin="buyer4" data-ring="blocked" tabindex="0">
+                      <div class="fp-row-top">
+                        <span class="fp-cat"><span class="fp-dot fp-dot-danger"></span>OUTSIDE GEO-FENCE</span>
+                        <span class="fp-dist">+5.4km NW</span>
+                      </div>
+                      <div class="fp-row-main">
+                        <strong>Westlands Request</strong>
+                        <span class="fp-arrow">×</span>
+                      </div>
+                      <div class="fp-row-sub">Detour exceeds corridor threshold · Own Stash</div>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- Tab 2: Live settlement chat preview -->
+                <div class="fp-tab-pane" data-fp-pane="chat">
+                  <div class="fp-chat-controls">
+                    <span class="fp-summary-line">Replaying Stash #1 pooling thread</span>
+                    <button type="button" class="fp-mini-btn" id="fp-chat-replay">Replay</button>
+                  </div>
+                  <div class="fp-chat-feed" id="fp-chat-feed" aria-live="polite"></div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 2: Dynamic Deposit Curve & Savings Refund -->
+      <section id="deposit-curve" class="lp-section lp-ruled">
+        <div class="lp-container">
+          <div class="lp-section-head">
+            <span class="lp-kicker">02 · DYNAMIC DEPOSIT CURVE</span>
+            <h2 class="lp-h2">Join early without overpaying.</h2>
+            <p class="lp-sub">
+              Every additional buyer on the corridor lowers the freight deposit
+              along a deterministic curve—<code>base × 3 / (k + 2)</code> floored
+              at <code>33.34%</code>. When the Stash locks, early buyers reclaim
+              their exact over-deposit on-chain.
+            </p>
+          </div>
+
+          <div class="lp-two-col">
+            <!-- Interactive Deposit Curve SVG Card -->
+            <div class="lp-card lp-curve-card">
+              <div class="lp-card-header">
+                <div>
+                  <div class="lp-card-label">CORE 1.0× &amp; OUTER 1.5× CURVE</div>
+                  <div class="lp-card-title">Base corridor freight: $120.00 TUSDC</div>
+                </div>
+                <div class="lp-slot-badge" id="curve-slot-badge">Slot k = 3 · 60.0%</div>
+              </div>
+
+              <svg
+                class="lp-curve-svg"
+                viewBox="0 0 540 230"
+                role="img"
+                aria-label="Dynamic freight deposit curve from 100% down to 33.34% floor"
+              >
+                <!-- Horizontal grid lines -->
+                <g stroke="rgba(30,36,33,0.1)" stroke-width="1">
+                  <line x1="48" y1="30" x2="516" y2="30" />
+                  <line x1="48" y1="80" x2="516" y2="80" />
+                  <line x1="48" y1="130" x2="516" y2="130" />
+                  <line x1="48" y1="180" x2="516" y2="180" />
+                </g>
+                <!-- Floor line 33.34% -->
+                <line x1="48" y1="147" x2="516" y2="147" stroke="#0d9f6e" stroke-width="1" stroke-dasharray="4 4" />
+                <text x="514" y="142" text-anchor="end" class="lp-svg-floor">33.34% FLOOR</text>
+
+                <!-- Y-axis labels -->
+                <g class="lp-svg-axis">
+                  <text x="40" y="34" text-anchor="end">100%</text>
+                  <text x="40" y="84" text-anchor="end">75%</text>
+                  <text x="40" y="134" text-anchor="end">50%</text>
+                  <text x="40" y="184" text-anchor="end">25%</text>
+                </g>
+
+                <!-- Outer 1.5x polyline (capped at 100%) -->
+                <polyline
+                  fill="none"
+                  stroke="rgba(180,83,9,0.55)"
+                  stroke-width="1.75"
+                  stroke-dasharray="4 4"
+                  points="76,30 142,30 208,50 274,80 340,101 406,118 472,130"
+                />
+
+                <!-- Core 1.0x curve polyline -->
+                <polyline
+                  fill="none"
+                  stroke="#0d9f6e"
+                  stroke-width="2.5"
+                  points="76,30 142,80 208,110 274,130 340,144 406,155 472,163"
+                />
+
+                <!-- Interactive slot points injected/wired by JS -->
+                <g id="curve-nodes"></g>
+              </svg>
+
+              <div class="lp-curve-readout" id="curve-readout">
+                <div>
+                  <span class="lp-stat-label">CORE 1.0× DEPOSIT</span>
+                  <strong class="lp-stat-val" id="curve-core-val">$72.00</strong>
+                </div>
+                <div>
+                  <span class="lp-stat-label">OUTER 1.5× DEPOSIT</span>
+                  <strong class="lp-stat-val" id="curve-outer-val">$108.00</strong>
+                </div>
+                <div>
+                  <span class="lp-stat-label">SAVED VS SOLO</span>
+                  <strong class="lp-stat-val lp-val-live" id="curve-saved-val">40.0% ($48.00)</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Loaded Claim Savings Card -->
+            <div class="lp-card lp-savings-card">
+              <div class="lp-card-header">
+                <div>
+                  <div class="lp-card-label">STASH #1 · BUYER 1 (LOCATION A)</div>
+                  <div class="lp-card-title">Claim freight savings on lock</div>
+                </div>
+                <span class="lp-badge lp-badge-live" id="savings-status-badge">CLAIMABLE</span>
+              </div>
+
+              <p class="lp-card-desc">
+                Buyer 1 opened Stash #1 at slot <code>k = 1</code> with a 100%
+                freight deposit. After Buyer 2 (<code>A + 380m</code>) and Buyer
+                3 (<code>Outer 1.5×</code>) joined and triggered auto-lock,
+                Buyer 1’s final pro-rata freight share dropped immediately.
+              </p>
+
+              <div class="lp-ledger">
+                <div class="lp-ledger-row">
+                  <span>Initial Freight Deposit (Slot k = 1)</span>
+                  <span class="lp-mono">$120.00 TUSDC</span>
+                </div>
+                <div class="lp-ledger-row">
+                  <span>Final Settled Share (3 Buyers · 3.5× weight)</span>
+                  <span class="lp-mono">−$48.00 TUSDC</span>
+                </div>
+                <div class="lp-ledger-row lp-ledger-total">
+                  <span>Exact Over-Deposit Refund</span>
+                  <span class="lp-mono lp-val-live" id="savings-amount">$72.00 TUSDC</span>
+                </div>
+              </div>
+
+              <div class="lp-card-footer">
+                <button type="button" class="lp-btn lp-btn-primary" id="savings-claim-btn">
+                  Simulate claim_savings() →
+                </button>
+                <span class="lp-mono-note" id="savings-tx-note">Preview only · Zero RPC call</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 3: Progressive "Receive & Pay" + Device Passkeys -->
+      <section id="receive-pay" class="lp-section lp-ruled">
+        <div class="lp-container">
+          <div class="lp-section-head">
+            <span class="lp-kicker">03 · PROGRESSIVE SETTLEMENT &amp; PASSKEYS</span>
+            <h2 class="lp-h2">Pay the supplier at handover. Pay the rider at each door.</h2>
+            <p class="lp-sub">
+              Stage 1 releases goods payment to the Supplier upon Origin
+              Handover. Stage 2 settles Rider (75%) and Distributor (25%)
+              independently per buyer—using either a Stellar wallet or native
+              Soroban WebAuthn P-256 (<code>secp256r1_verify</code>) device
+              passkeys.
+            </p>
+          </div>
+
+          <div class="lp-two-col">
+            <!-- Escrow Balance Meter -->
+            <div class="lp-card lp-escrow-card">
+              <div class="lp-card-header">
+                <div>
+                  <div class="lp-card-label">ESCROW BALANCE METER · STASH #1</div>
+                  <div class="lp-card-title" id="escrow-stage-title">Stage 2 · Origin Handover Complete</div>
+                </div>
+                <span class="lp-mono lp-escrow-balance" id="escrow-balance-val">$159.00 TUSDC</span>
+              </div>
+
+              <div class="lp-meter-track" aria-label="Escrow remaining balance">
+                <div class="lp-meter-fill" id="escrow-meter-fill" style="width: 14%"></div>
+              </div>
+
+              <div class="lp-stage-pills" role="group" aria-label="Settlement stage">
+                <button type="button" class="lp-stage-btn" data-escrow-stage="0">
+                  1. Auto-Locked<br /><span class="lp-mono">$1,159</span>
+                </button>
+                <button type="button" class="lp-stage-btn is-active" data-escrow-stage="1">
+                  2. Origin Handover<br /><span class="lp-mono">$159 left</span>
+                </button>
+                <button type="button" class="lp-stage-btn" data-escrow-stage="2">
+                  3. All Legs Settled<br /><span class="lp-mono">$0.00</span>
+                </button>
+              </div>
+
+              <div class="lp-ledger" id="escrow-breakdown">
+                <div class="lp-ledger-row">
+                  <span>Supplier Goods (Stage 1 Handover)</span>
+                  <span class="lp-mono lp-val-live" id="escrow-supplier">Released · $1,000.00</span>
+                </div>
+                <div class="lp-ledger-row">
+                  <span>Rider Payout Pool (75% of freight)</span>
+                  <span class="lp-mono" id="escrow-rider">In Escrow · $119.25</span>
+                </div>
+                <div class="lp-ledger-row">
+                  <span>Distributor Pool (25% of freight)</span>
+                  <span class="lp-mono" id="escrow-dist">In Escrow · $39.75</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Buyer 2 Passkey Verification Card -->
+            <div class="lp-card lp-passkey-card">
+              <div class="lp-card-header">
+                <div>
+                  <div class="lp-card-label">PER-BUYER ATTESTATION · BUYER 2 (A + 380M)</div>
+                  <div class="lp-card-title">Receive &amp; Pay via Device Passkey</div>
+                </div>
+                <span class="lp-badge" id="passkey-status-badge">IN TRANSIT</span>
+              </div>
+
+              <div class="lp-passkey-box">
+                <div class="lp-passkey-row">
+                  <span class="lp-stat-label">VERIFICATION</span>
+                  <span class="lp-mono">env.crypto().secp256r1_verify()</span>
+                </div>
+                <div class="lp-passkey-row">
+                  <span class="lp-stat-label">CREDENTIAL</span>
+                  <span class="lp-mono">TouchID / FaceID · P-256 Hardware Key</span>
+                </div>
+                <div class="lp-passkey-row">
+                  <span class="lp-stat-label">LEG RELEASE</span>
+                  <span class="lp-mono">Rider $36.00 (75%) · Distributor $12.00 (25%)</span>
+                </div>
+              </div>
+
+              <div class="lp-legs-mini">
+                <div class="lp-leg-item is-done">
+                  <span>Buyer 1 · Location A</span>
+                  <span class="lp-mono">Settled · Wallet</span>
+                </div>
+                <div class="lp-leg-item" id="leg-buyer-2">
+                  <span>Buyer 2 · A + 380m</span>
+                  <span class="lp-mono" id="leg-buyer-2-status">Awaiting Passkey</span>
+                </div>
+                <div class="lp-leg-item">
+                  <span>Buyer 3 · Outer 1.5×</span>
+                  <span class="lp-mono">Pending · Independent</span>
+                </div>
+              </div>
+
+              <div class="lp-card-footer">
+                <button type="button" class="lp-btn lp-btn-primary" id="passkey-verify-btn">
+                  Verify Passkey &amp; Release Leg
+                </button>
+                <span class="lp-mono-note" id="passkey-note">Buyer 3 never blocks Buyer 2</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 4: Grace Window Safety & Testnet Verification Proof -->
+      <section id="safety-proof" class="lp-section lp-ruled">
+        <div class="lp-container">
+          <div class="lp-section-head">
+            <span class="lp-kicker">04 · TWO-PHASE GRACE WINDOW &amp; TESTNET PROOF</span>
+            <h2 class="lp-h2">Hard deadlines. Zero stuck funds.</h2>
+            <p class="lp-sub">
+              Late deliveries are protected inside the grace window without
+              leaving buyers trapped forever. Once the hard cutoff passes,
+              attestations close (<code>DeliveryWindowClosed</code>) and
+              unsettled legs unlock <code>claim_refund()</code>.
+            </p>
+          </div>
+
+          <!-- Loaded Lifecycle Timeline Bar -->
+          <div class="lp-card lp-timeline-card">
+            <div class="lp-timeline-steps" role="group" aria-label="Stash lifecycle phases">
+              <button type="button" class="lp-tl-step" data-tl-step="0">
+                <span class="lp-tl-index">01</span>
+                <strong>Pooling</strong>
+                <span>Buyers coalesce on corridor</span>
+              </button>
+              <button type="button" class="lp-tl-step" data-tl-step="1">
+                <span class="lp-tl-index">02</span>
+                <strong>Locked</strong>
+                <span>Origin handover &amp; transit</span>
+              </button>
+              <button type="button" class="lp-tl-step is-active" data-tl-step="2">
+                <span class="lp-tl-index">03</span>
+                <strong>Grace Window</strong>
+                <span>(delivery_deadline, grace_deadline]</span>
+              </button>
+              <button type="button" class="lp-tl-step" data-tl-step="3">
+                <span class="lp-tl-index">04</span>
+                <strong>Hard Cutoff</strong>
+                <span>now &gt; grace_deadline</span>
+              </button>
+            </div>
+            <div class="lp-tl-detail" id="tl-detail">
+              <strong>Grace Window Active:</strong> Late riders can still complete valid doorstep attestations and receive payment. Buyer refund claims remain locked until <code>grace_deadline</code> expires to prevent race-condition clawbacks.
+            </div>
+          </div>
+
+          <!-- Testnet Verification Card (Snapshot of Stash #1) -->
+          <div class="lp-card lp-proof-card">
+            <div class="lp-proof-top">
+              <div>
+                <div class="lp-card-label">LIVE SOROBAN TESTNET SNAPSHOT · STASH #1</div>
+                <h3 class="lp-proof-title">Nairobi Gikomba → Kilimani (CrossWard)</h3>
+              </div>
+              <span class="lp-badge lp-badge-live">COMPLETED · 0.00 TUSDC RESIDUAL</span>
+            </div>
+
+            <div class="lp-proof-grid">
+              <div class="lp-proof-cell">
+                <span class="lp-stat-label">STASH CONTRACT</span>
+                <div class="lp-addr-row">
+                  <code class="lp-addr" title="CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R">
+                    CA3Q3V…CTN2R
+                  </code>
+                  <button
+                    type="button"
+                    class="fp-mini-btn"
+                    data-copy="CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R"
+                  >
+                    Copy
+                  </button>
+                  <a
+                    href="https://stellar.expert/explorer/testnet/contract/CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R"
+                    target="_blank"
+                    rel="noreferrer"
+                    class="lp-ext-link"
+                  >
+                    Explorer ↗
+                  </a>
+                </div>
+              </div>
+
+              <div class="lp-proof-cell">
+                <span class="lp-stat-label">SETTLEMENT ASSET (TUSDC · 6 DEC)</span>
+                <div class="lp-addr-row">
+                  <code class="lp-addr" title="CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC">
+                    CCO77T…YHWAC
+                  </code>
+                  <button
+                    type="button"
+                    class="fp-mini-btn"
+                    data-copy="CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC"
+                  >
+                    Copy
+                  </button>
+                  <a
+                    href="https://stellar.expert/explorer/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC"
+                    target="_blank"
+                    rel="noreferrer"
+                    class="lp-ext-link"
+                  >
+                    Explorer ↗
+                  </a>
+                </div>
+              </div>
+
+              <div class="lp-proof-cell">
+                <span class="lp-stat-label">COALESCED BUYERS</span>
+                <strong class="lp-proof-metric">3 Buyers (2 Core 1.0× · 1 Outer 1.5×)</strong>
+              </div>
+
+              <div class="lp-proof-cell">
+                <span class="lp-stat-label">FINAL ACCOUNTING</span>
+                <strong class="lp-proof-metric lp-val-live">0.00 TUSDC Residual</strong>
+              </div>
+            </div>
+
+            <div class="lp-invariants">
+              <span class="lp-inv-pill">Zero Admin Keys</span>
+              <span class="lp-inv-pill">100% Permissionless Releases</span>
+              <span class="lp-inv-pill">0.00 Residual Accounting</span>
+              <span class="lp-inv-pill">17 Rust Invariant Tests</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="lp-footer">
+      <div class="lp-container lp-footer-inner">
+        <div>
+          <div class="lp-brand-word">Hangr</div>
+          <p class="lp-footer-motto">
+            Persistent identity. Ephemeral finance. Open commerce.
+          </p>
+        </div>
+        <div class="lp-footer-links">
+          <a href="./app.html">Group Delivery App</a>
+          <a
+            href="https://stellar.expert/explorer/testnet/contract/CA3Q3VQ5YZC67AEHKK6ZF3R24MBJTVXZ4GRXLM6OSF7CNCVX6GSCTN2R"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Testnet Contract ↗
+          </a>
+          <a href="#top">Back to top ↑</a>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/landing.js"></script>
   </body>
 </html>

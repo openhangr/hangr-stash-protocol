@@ -105,7 +105,7 @@ fn test_create_stash_and_views() {
     assert_eq!(stash.status, StashStatus::Pooling);
     assert_eq!(stash.rider_base_fee, 700);
     assert_eq!(stash.max_buyers, 3);
-    assert_eq!(stash.buyers.len(), 0);
+    assert_eq!(stash.buyer_count, 0);
 }
 
 #[test]
@@ -369,9 +369,9 @@ fn test_geo_rings_auto_lock_and_claim_savings() {
     assert_eq!(stash.total_goods, 3_000);
     assert_eq!(stash.total_delivery_deposited, 700 + 525 + 630);
 
-    let leg1 = stash.buyers.get(0).unwrap();
-    let leg2 = stash.buyers.get(1).unwrap();
-    let leg3 = stash.buyers.get(2).unwrap();
+    let leg1 = f.client.get_buyer_leg(&stash_id, &buyer1);
+    let leg2 = f.client.get_buyer_leg(&stash_id, &buyer2);
+    let leg3 = f.client.get_buyer_leg(&stash_id, &buyer3);
     assert!(!leg1.in_outer_ring);
     assert!(!leg2.in_outer_ring);
     assert!(leg3.in_outer_ring);
@@ -445,8 +445,8 @@ fn test_solo_fallback_lock_after_deadline() {
     let locked = f.client.lock_stash(&stash_id);
     assert_eq!(locked, StashStatus::Locked);
 
-    let stash = f.client.get_stash(&stash_id);
-    assert_eq!(stash.buyers.get(0).unwrap().actual_delivery_fee, 700);
+    let leg0 = f.client.get_buyer_leg(&stash_id, &solo_buyer);
+    assert_eq!(leg0.actual_delivery_fee, 700);
 
     // Solo buyer paid exact rider_base_fee -> NoSavingsToClaim
     assert_eq!(
@@ -562,7 +562,7 @@ fn test_dynamic_delivery_deposit_curve() {
 
     let mut sum_actual: i128 = 0;
     for (k, b) in buyers.iter().enumerate() {
-        let leg = stash.buyers.get(k as u32).unwrap();
+        let leg = f.client.get_buyer_leg(&stash_id, b);
         let expected_dep = if k == 7 {
             expected_outer[k]
         } else {
@@ -611,15 +611,15 @@ fn test_remainder_dust_distribution_sums_exact() {
 
     let stash = f.client.get_stash(&stash_id);
     assert_eq!(stash.status, StashStatus::Locked);
-    let f1 = stash.buyers.get(0).unwrap().actual_delivery_fee;
-    let f2 = stash.buyers.get(1).unwrap().actual_delivery_fee;
-    let f3 = stash.buyers.get(2).unwrap().actual_delivery_fee;
+    let f1 = f.client.get_buyer_leg(&stash_id, &b1).actual_delivery_fee;
+    let f2 = f.client.get_buyer_leg(&stash_id, &b2).actual_delivery_fee;
+    let f3 = f.client.get_buyer_leg(&stash_id, &b3).actual_delivery_fee;
     assert_eq!((f1, f2, f3), (34, 33, 33));
     assert_eq!(f1 + f2 + f3, 100);
 }
 
 #[test]
-fn test_origin_handover_attest_and_release() {
+fn test_origin_handover_attest_releases_no_funds() {
     let f = setup();
     let stash_id = f.client.create_stash(
         &StashScope::CrossWard,
@@ -643,57 +643,36 @@ fn test_origin_handover_attest_and_release() {
         f.token_admin.mint(b, &5_000);
     }
 
-    // Cannot attest or release while still Pooling
+    // Cannot attest pickup while still Pooling
     assert_eq!(
         f.client.try_attest_origin_handover(&stash_id),
         Err(Ok(StashError::InvalidStatus))
     );
-    assert_eq!(
-        f.client.try_release_origin_handover(&stash_id),
-        Err(Ok(StashError::InvalidStatus))
-    );
 
-    // Fill stash -> auto-locks (b1 deposits 700, b2 deposits 525 => 1_225 delivery)
+    // Fill stash -> auto-locks (b1 deposits 700, b2 deposits 525 => 1_225 delivery, 2_500 goods)
     f.client
         .join_and_fund(&stash_id, &b1, &-1_292_100, &36_783_000, &1_000, &None);
     let status = f.client
         .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_500, &None);
     assert_eq!(status, StashStatus::Locked);
 
-    // Release before attestation fails
-    assert_eq!(
-        f.client.try_release_origin_handover(&stash_id),
-        Err(Ok(StashError::OriginHandoverNotAttested))
-    );
-
-    // Rider attests origin handover
+    // Rider attests pickup -> releases ZERO funds to supplier or rider
     f.client.attest_origin_handover(&stash_id);
     assert!(f.client.get_stash(&stash_id).origin_handover_attested);
+    assert_eq!(f.token.balance(&f.supplier), 0);
+    assert_eq!(f.token.balance(&f.rider), 0);
+    assert_eq!(f.token.balance(&f.distributor), 0);
 
-    // Duplicate attestation fails
+    // Duplicate pickup attestation fails
     assert_eq!(
         f.client.try_attest_origin_handover(&stash_id),
         Err(Ok(StashError::OriginHandoverAlreadyAttested))
     );
 
-    // Release pays total_goods (2_500) to supplier
-    let released = f.client.release_origin_handover(&stash_id);
-    assert_eq!(released, 2_500);
-    assert_eq!(f.token.balance(&f.supplier), 2_500);
-
     let stash = f.client.get_stash(&stash_id);
-    assert!(stash.origin_handover_released);
-    // Still Locked because buyer deliveries have not been released yet
     assert_eq!(stash.status, StashStatus::Locked);
-
-    // Double release fails
-    assert_eq!(
-        f.client.try_release_origin_handover(&stash_id),
-        Err(Ok(StashError::OriginHandoverAlreadyReleased))
-    );
-
-    // Contract still holds total_delivery_deposited (700 + 525 = 1_225) until savings & delivery releases
-    assert_eq!(f.token.balance(&f.client.address), 1_225);
+    // Contract still holds full goods (2_500) + delivery deposits (1_225) = 3_725
+    assert_eq!(f.token.balance(&f.client.address), 3_725);
 }
 
 #[test]
@@ -733,7 +712,17 @@ fn test_attest_buyer_delivery_and_errors() {
 
     // Second buyer joins -> auto-locks
     f.client
-        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_000, &None);
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_500, &None);
+
+    // Buyer cannot confirm delivery before rider confirms pickup
+    assert_eq!(
+        f.client.try_attest_buyer_delivery(&stash_id, &b1),
+        Err(Ok(StashError::OriginHandoverNotAttested))
+    );
+
+    // Rider confirms pickup (releases 0 funds)
+    f.client.attest_origin_handover(&stash_id);
+    assert_eq!(f.token.balance(&f.supplier), 0);
 
     // Unknown buyer fails with BuyerNotFound
     assert_eq!(
@@ -741,11 +730,17 @@ fn test_attest_buyer_delivery_and_errors() {
         Err(Ok(StashError::BuyerNotFound))
     );
 
-    // Buyer 1 attests delivery
-    f.client.attest_buyer_delivery(&stash_id, &b1);
-    let stash = f.client.get_stash(&stash_id);
-    assert!(stash.buyers.get(0).unwrap().delivered_attested);
-    assert!(!stash.buyers.get(1).unwrap().delivered_attested);
+    // Buyer 1 attests delivery -> atomically releases goods (1_000 -> supplier) + freight (350 => rider=280, dist=70)
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b1), 1_350);
+    let leg1 = f.client.get_buyer_leg(&stash_id, &b1);
+    let leg2 = f.client.get_buyer_leg(&stash_id, &b2);
+    assert!(leg1.delivered_attested);
+    assert!(leg1.delivery_released);
+    assert!(!leg2.delivered_attested);
+    assert!(!leg2.delivery_released);
+    assert_eq!(f.token.balance(&f.supplier), 1_000);
+    assert_eq!(f.token.balance(&f.rider), 280);
+    assert_eq!(f.token.balance(&f.distributor), 70);
 
     // Duplicate attestation fails
     assert_eq!(
@@ -796,28 +791,27 @@ fn test_happy_path_end_to_end_progressive_settlement() {
     assert_eq!(f.client.claim_savings(&stash_id, &b2), 325);
     assert_eq!(f.client.claim_savings(&stash_id, &b3), 330);
 
-    // Origin handover: rider attests -> supplier receives total_goods (3_000)
+    // Pickup: rider attests -> releases ZERO funds; unlocks buyer delivery confirmations
     f.client.attest_origin_handover(&stash_id);
-    assert_eq!(f.client.release_origin_handover(&stash_id), 3_000);
-    assert_eq!(f.token.balance(&f.supplier), 3_000);
+    assert_eq!(f.token.balance(&f.supplier), 0);
 
-    // Buyer 1 receives & pays (fee=200 => rider=160, distributor=40)
-    f.client.attest_buyer_delivery(&stash_id, &b1);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &b1), 200);
+    // Buyer 1 receives -> auto-releases goods (1_000 -> supplier) + freight (200 => rider=160, dist=40)
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b1), 1_200);
+    assert_eq!(f.token.balance(&f.supplier), 1_000);
     assert_eq!(f.token.balance(&f.rider), 160);
     assert_eq!(f.token.balance(&f.distributor), 40);
     assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Locked);
 
-    // Buyer 2 receives & pays (fee=200 => rider+=160, distributor+=40)
-    f.client.attest_buyer_delivery(&stash_id, &b2);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &b2), 200);
+    // Buyer 2 receives -> auto-releases goods (1_200 -> supplier) + freight (200 => rider+=160, dist+=40)
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b2), 1_400);
+    assert_eq!(f.token.balance(&f.supplier), 2_200);
     assert_eq!(f.token.balance(&f.rider), 320);
     assert_eq!(f.token.balance(&f.distributor), 80);
     assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Locked);
 
-    // Buyer 3 (outer) receives & pays (fee=300 => rider+=240, distributor+=60) -> Completed!
-    f.client.attest_buyer_delivery(&stash_id, &b3);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &b3), 300);
+    // Buyer 3 (outer) receives -> auto-releases goods (800 -> supplier) + freight (300 => rider+=240, dist+=60) -> Completed!
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b3), 1_100);
+    assert_eq!(f.token.balance(&f.supplier), 3_000);
     assert_eq!(f.token.balance(&f.rider), 560);
     assert_eq!(f.token.balance(&f.distributor), 140);
     assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Completed);
@@ -855,17 +849,21 @@ fn test_solo_fallback_end_to_end() {
     f.env.ledger().set_timestamp(2_001);
     assert_eq!(f.client.lock_stash(&stash_id), StashStatus::Locked);
 
-    // Release buyer delivery BEFORE origin handover to also verify completion order independence
-    f.client.attest_buyer_delivery(&stash_id, &solo);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &solo), 700);
+    // Buyer cannot confirm delivery before pickup
+    assert_eq!(
+        f.client.try_attest_buyer_delivery(&stash_id, &solo),
+        Err(Ok(StashError::OriginHandoverNotAttested))
+    );
+
+    // Rider confirms pickup (0 released)
+    f.client.attest_origin_handover(&stash_id);
+    assert_eq!(f.token.balance(&f.supplier), 0);
+
+    // Solo buyer confirms delivery -> releases goods (2_000) + freight (700) and completes stash
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &solo), 2_700);
+    assert_eq!(f.token.balance(&f.supplier), 2_000);
     assert_eq!(f.token.balance(&f.rider), 630);
     assert_eq!(f.token.balance(&f.distributor), 70);
-    assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Locked);
-
-    // Origin handover completes the stash
-    f.client.attest_origin_handover(&stash_id);
-    assert_eq!(f.client.release_origin_handover(&stash_id), 2_000);
-    assert_eq!(f.token.balance(&f.supplier), 2_000);
     assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Completed);
     assert_eq!(f.token.balance(&f.client.address), 0);
 }
@@ -900,6 +898,9 @@ fn test_locked_zero_releases_refund_after_deadline() {
     f.client
         .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_200, &None);
 
+    // Even if rider confirmed pickup, zero buyer deliveries means 0 funds released
+    f.client.attest_origin_handover(&stash_id);
+
     // Buyer 1 claims savings before delivery_deadline; Buyer 2 does not
     assert_eq!(f.client.claim_savings(&stash_id, &b1), 300);
 
@@ -909,7 +910,7 @@ fn test_locked_zero_releases_refund_after_deadline() {
         Err(Ok(StashError::DeliveryDeadlineNotPassed))
     );
 
-    // Advance past delivery_deadline with ZERO releases -> Cancelled
+    // Advance past delivery_deadline with ZERO buyer deliveries -> Cancelled (100% refundable)
     f.env.ledger().set_timestamp(5_001);
     assert_eq!(f.client.claim_refund(&stash_id, &b1), 1_300); // 1_000 goods + 300 actual fee
     assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Cancelled);
@@ -921,6 +922,8 @@ fn test_locked_zero_releases_refund_after_deadline() {
         Err(Ok(StashError::AlreadyRefunded))
     );
 
+    assert_eq!(f.token.balance(&f.supplier), 0);
+    assert_eq!(f.token.balance(&f.rider), 0);
     assert_eq!(f.token.balance(&b1), 5_000);
     assert_eq!(f.token.balance(&b2), 5_000);
     assert_eq!(f.token.balance(&f.client.address), 0);
@@ -963,14 +966,10 @@ fn test_partially_settled_refund_preserves_cleared_legs() {
     assert_eq!(f.client.claim_savings(&stash_id, &b1), 500);
     assert_eq!(f.client.claim_savings(&stash_id, &b2), 325);
 
-    // Origin handover + b1 & b2 deliveries cleared; b3 never delivered
+    // Pickup (0 released) + b1 & b2 deliveries cleared (auto-released); b3 never delivered
     f.client.attest_origin_handover(&stash_id);
-    f.client.release_origin_handover(&stash_id);
-
-    f.client.attest_buyer_delivery(&stash_id, &b1);
-    f.client.release_buyer_delivery(&stash_id, &b1);
-    f.client.attest_buyer_delivery(&stash_id, &b2);
-    f.client.release_buyer_delivery(&stash_id, &b2);
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b1), 1_200);
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b2), 1_400);
 
     // Advance past delivery_deadline
     f.env.ledger().set_timestamp(5_001);
@@ -981,8 +980,8 @@ fn test_partially_settled_refund_preserves_cleared_legs() {
         Err(Ok(StashError::NothingToRefund))
     );
 
-    // b3 recovers unreleased delivery fee (300) + unclaimed savings (330) = 630
-    assert_eq!(f.client.claim_refund(&stash_id, &b3), 630);
+    // b3 recovers unreleased goods (800) + unreleased delivery fee (300) + unclaimed savings (330) = 1_430
+    assert_eq!(f.client.claim_refund(&stash_id, &b3), 1_430);
     assert_eq!(
         f.client.get_stash(&stash_id).status,
         StashStatus::PartiallySettled
@@ -994,11 +993,11 @@ fn test_partially_settled_refund_preserves_cleared_legs() {
         Err(Ok(StashError::SavingsAlreadyClaimed))
     );
 
-    // Cleared payouts remain intact and contract balance is 0
-    assert_eq!(f.token.balance(&f.supplier), 3_000);
+    // Supplier only paid for delivered buyers (1_000 + 1_200 = 2_200); b3 fully refunded; contract = 0
+    assert_eq!(f.token.balance(&f.supplier), 2_200);
     assert_eq!(f.token.balance(&f.rider), 320);
     assert_eq!(f.token.balance(&f.distributor), 80);
-    assert_eq!(f.token.balance(&b3), 5_000 - 800); // goods went to supplier, delivery fully refunded
+    assert_eq!(f.token.balance(&b3), 5_000);
     assert_eq!(f.token.balance(&f.client.address), 0);
 }
 
@@ -1037,19 +1036,18 @@ fn test_adversarial_delivery_and_refund_invariants() {
         Err(Ok(StashError::DeliveryNotAttested))
     );
 
-    // Attest & release b1, then attempt double release
-    f.client.attest_buyer_delivery(&stash_id, &b1);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &b1), 300);
+    // Rider confirms pickup first
+    f.client.attest_origin_handover(&stash_id);
+
+    // Attest b1 (auto-releases 1_000 goods + 300 fee = 1_300), then attempt manual release -> DeliveryAlreadyReleased
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b1), 1_300);
     assert_eq!(
         f.client.try_release_buyer_delivery(&stash_id, &b1),
         Err(Ok(StashError::DeliveryAlreadyReleased))
     );
 
-    // Complete the stash
-    f.client.attest_origin_handover(&stash_id);
-    f.client.release_origin_handover(&stash_id);
-    f.client.attest_buyer_delivery(&stash_id, &b2);
-    f.client.release_buyer_delivery(&stash_id, &b2);
+    // b2 delivery completes the stash
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b2), 1_300);
     assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Completed);
 
     // Refund on Completed fails with NothingToRefund
@@ -1161,9 +1159,25 @@ fn test_passkey_webauthn_attestation_and_validation() {
     let nonce = 42u64;
     let challenge = f.client.get_passkey_challenge(&stash_id, &b1, &nonce);
 
-    // 1. Buyer without registered passkey -> PasskeyNotRegistered
+    // 0. Passkey delivery before pickup -> OriginHandoverNotAttested
     let (auth_ok, client_ok, sig_ok) =
         build_webauthn_assertion(&f.env, &signing_key, &challenge.to_array(), 0x05);
+    assert_eq!(
+        f.client.try_attest_buyer_delivery_passkey(
+            &stash_id,
+            &b1,
+            &nonce,
+            &auth_ok,
+            &client_ok,
+            &sig_ok,
+        ),
+        Err(Ok(StashError::OriginHandoverNotAttested))
+    );
+
+    // Rider confirms pickup first (0 released)
+    f.client.attest_origin_handover(&stash_id);
+
+    // 1. Buyer without registered passkey -> PasskeyNotRegistered
     assert_eq!(
         f.client.try_attest_buyer_delivery_passkey(
             &stash_id,
@@ -1207,17 +1221,28 @@ fn test_passkey_webauthn_attestation_and_validation() {
         Err(Ok(StashError::InvalidPasskeySignature))
     );
 
-    // 4. Valid WebAuthn P-256 signature succeeds and unlocks release_buyer_delivery!
-    f.client.attest_buyer_delivery_passkey(
-        &stash_id,
-        &b1,
-        &nonce,
-        &auth_ok,
-        &client_ok,
-        &sig_ok,
+    // 4. Valid WebAuthn P-256 signature succeeds and auto-releases goods (1_000 -> supplier) + freight (300 => rider=240, dist=60)!
+    assert_eq!(
+        f.client.attest_buyer_delivery_passkey(
+            &stash_id,
+            &b1,
+            &nonce,
+            &auth_ok,
+            &client_ok,
+            &sig_ok,
+        ),
+        1_300
     );
-    assert!(f.client.get_stash(&stash_id).buyers.get(0).unwrap().delivered_attested);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &b1), 300);
+    let leg0 = f.client.get_buyer_leg(&stash_id, &b1);
+    assert!(leg0.delivered_attested);
+    assert!(leg0.delivery_released);
+    assert_eq!(f.token.balance(&f.supplier), 1_000);
+    assert_eq!(f.token.balance(&f.rider), 240);
+    assert_eq!(f.token.balance(&f.distributor), 60);
+    assert_eq!(
+        f.client.try_release_buyer_delivery(&stash_id, &b1),
+        Err(Ok(StashError::DeliveryAlreadyReleased))
+    );
 
     // 5. Replaying the same attestation fails
     assert_eq!(
@@ -1262,8 +1287,9 @@ fn test_grace_period_and_cutoff_invariants() {
     f.client
         .join_and_fund(&stash_id, &b2, &-1_292_100, &36_783_000, &1_200, &None);
 
-    // Rider attests origin handover before delivery_deadline (not yet released!)
+    // Rider attests pickup before delivery_deadline (releases 0 funds)
     f.client.attest_origin_handover(&stash_id);
+    assert_eq!(f.token.balance(&f.supplier), 0);
 
     // Move into grace period: delivery_deadline (5_000) < now (5_500) <= grace_deadline (6_000)
     f.env.ledger().set_timestamp(5_500);
@@ -1274,8 +1300,8 @@ fn test_grace_period_and_cutoff_invariants() {
         Err(Ok(StashError::DeliveryDeadlineNotPassed))
     );
 
-    // 2. Late delivery attestation during grace period SUCCEEDS for b1 (not yet released!)
-    f.client.attest_buyer_delivery(&stash_id, &b1);
+    // 2. Late delivery attestation during grace period SUCCEEDS for b1 and auto-releases 1_000 goods + 300 fee = 1_300!
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b1), 1_300);
 
     // Move past hard cutoff: now (6_001) > grace_deadline (6_000)
     f.env.ledger().set_timestamp(6_001);
@@ -1287,30 +1313,127 @@ fn test_grace_period_and_cutoff_invariants() {
     );
 
     // 4. Unattested buyer b2 claims refund -> transitions stash to PartiallySettled
-    //    b2 gets unattested delivery (300) + unclaimed savings (150) = 450
-    //    (origin handover was attested, so goods remain earmarked for supplier)
-    assert_eq!(f.client.claim_refund(&stash_id, &b2), 450);
+    //    b2 gets unattested goods (1_200) + unattested delivery (300) + unclaimed savings (150) = 1_650
+    assert_eq!(f.client.claim_refund(&stash_id, &b2), 1_650);
     assert_eq!(
         f.client.get_stash(&stash_id).status,
         StashStatus::PartiallySettled
     );
 
-    // 5. Already-attested obligations can STILL be permissionlessly released after PartiallySettled!
-    assert_eq!(f.client.release_origin_handover(&stash_id), 2_200);
-    assert_eq!(f.client.release_buyer_delivery(&stash_id, &b1), 300);
-
-    // 6. b1 still claims their delivery savings (600 - 300 = 300), and cannot refund attested legs
+    // 5. b1 still claims their delivery savings (600 - 300 = 300), and cannot refund attested legs
     assert_eq!(f.client.claim_savings(&stash_id, &b1), 300);
     assert_eq!(
         f.client.try_claim_refund(&stash_id, &b1),
         Err(Ok(StashError::NothingToRefund))
     );
 
-    // 7. Exact accounting: supplier=2_200, rider=240, distributor=60, contract=0
-    assert_eq!(f.token.balance(&f.supplier), 2_200);
+    // 6. Exact accounting: supplier=1_000 (b1 only), rider=240, distributor=60, b2=5_000 (full refund), contract=0
+    assert_eq!(f.token.balance(&f.supplier), 1_000);
     assert_eq!(f.token.balance(&f.rider), 240);
     assert_eq!(f.token.balance(&f.distributor), 60);
     assert_eq!(f.token.balance(&b1), 5_000 - 1_000 - 300);
-    assert_eq!(f.token.balance(&b2), 5_000 - 1_200);
+    assert_eq!(f.token.balance(&b2), 5_000);
+    assert_eq!(f.token.balance(&f.client.address), 0);
+}
+
+#[test]
+fn test_scale_60_buyers_o1_lock_pagination_and_zero_residual() {
+    let f = setup();
+    let rider_fee: i128 = 60_000_000; // $60.00 in 6-decimal stroops
+    let n: u32 = 60;
+    let stash_id = f.client.create_stash(
+        &StashScope::CrossWard,
+        &f.token_id,
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &f.supplier,
+        &f.rider,
+        &f.distributor,
+        &2_000, // 20% distributor, 80% rider
+        &rider_fee,
+        &n,
+        &2_000,
+        &5_000,
+        &5_000,
+    );
+
+    let core_lat = -1_292_100;
+    let core_lon = 36_783_000;
+    let outer_lat = -1_278_100; // ~1.55 km north (outer ring)
+    let outer_lon = 36_783_000;
+
+    let mut buyers = alloc::vec::Vec::new();
+    let mut expected_total_goods: i128 = 0;
+
+    for k in 0..n {
+        let b = Address::generate(&f.env);
+        let goods: i128 = 10_000_000 + (k as i128) * 100_000; // $10.00 + $0.10 * k
+        f.token_admin.mint(&b, &(goods + rider_fee));
+        let (lat, lon) = if k % 3 == 2 {
+            (outer_lat, outer_lon)
+        } else {
+            (core_lat, core_lon)
+        };
+        let status = f
+            .client
+            .join_and_fund(&stash_id, &b, &lat, &lon, &goods, &None);
+        if k + 1 < n {
+            assert_eq!(status, StashStatus::Pooling);
+        } else {
+            assert_eq!(status, StashStatus::Locked);
+        }
+        expected_total_goods += goods;
+        buyers.push(b);
+    }
+
+    let stash = f.client.get_stash(&stash_id);
+    assert_eq!(stash.status, StashStatus::Locked);
+    assert_eq!(stash.buyer_count, n);
+    assert_eq!(stash.outer_count, 20);
+    assert_eq!(stash.total_goods, expected_total_goods);
+
+    // Verify paginated reads cover all 60 buyers accurately
+    let page1 = f.client.get_buyers_page(&stash_id, &0, &25);
+    let page2 = f.client.get_buyers_page(&stash_id, &25, &25);
+    let page3 = f.client.get_buyers_page(&stash_id, &50, &25);
+    assert_eq!(page1.len(), 25);
+    assert_eq!(page2.len(), 25);
+    assert_eq!(page3.len(), 10);
+
+    let mut sum_actual_fee: i128 = 0;
+    for b in &buyers {
+        let leg = f.client.get_buyer_leg(&stash_id, b);
+        assert!(leg.actual_delivery_fee > 0);
+        assert!(leg.actual_delivery_fee <= leg.delivery_deposit);
+        sum_actual_fee += leg.actual_delivery_fee;
+
+        let savings = f.client.claim_savings(&stash_id, b);
+        assert_eq!(savings, leg.delivery_deposit - leg.actual_delivery_fee);
+    }
+    // Exact stroop-level conservation: sum(actual_delivery_fee) == rider_base_fee
+    assert_eq!(sum_actual_fee, rider_fee);
+    assert_eq!(
+        f.token.balance(&f.client.address),
+        expected_total_goods + rider_fee
+    );
+
+    // Pickup (0 funds released) + all 60 buyer deliveries
+    f.client.attest_origin_handover(&stash_id);
+    assert_eq!(f.token.balance(&f.supplier), 0);
+
+    for b in &buyers {
+        f.client.attest_buyer_delivery(&stash_id, b);
+    }
+
+    let final_stash = f.client.get_stash(&stash_id);
+    assert_eq!(final_stash.status, StashStatus::Completed);
+    assert_eq!(final_stash.attested_count, n);
+    assert_eq!(final_stash.released_count, n);
+    assert_eq!(f.token.balance(&f.supplier), expected_total_goods);
+    assert_eq!(
+        f.token.balance(&f.rider) + f.token.balance(&f.distributor),
+        rider_fee
+    );
+    // Zero residual stroops in the contract!
     assert_eq!(f.token.balance(&f.client.address), 0);
 }
