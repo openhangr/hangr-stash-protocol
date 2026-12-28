@@ -567,13 +567,14 @@
         <div class="lp-container">
           <div class="lp-section-head">
             <span class="lp-kicker">03 · PROGRESSIVE SETTLEMENT &amp; PASSKEYS</span>
-            <h2 class="lp-h2">Pay the supplier at handover. Pay the rider at each door.</h2>
+            <h2 class="lp-h2">Confirm pickup first. Release goods &amp; freight at each door.</h2>
             <p class="lp-sub">
-              Stage 1 releases goods payment to the Supplier upon Origin
-              Handover. Stage 2 settles Rider (75%) and Distributor (25%)
-              independently per buyer—using either a Stellar wallet or native
-              Soroban WebAuthn P-256 (<code>secp256r1_verify</code>) device
-              passkeys.
+              Stage 1 records Rider pickup from the Supplier with zero funds
+              released—no party can hold back cash. Stage 2 unlocks per-buyer
+              doorstep confirmation (Stellar wallet or native Soroban WebAuthn
+              P-256 <code>secp256r1_verify</code> passkeys), atomically paying
+              that buyer&apos;s Supplier goods plus Rider (75%) and Distributor
+              (25%) freight.
             </p>
           </div>
 
@@ -583,21 +584,21 @@
               <div class="lp-card-header">
                 <div>
                   <div class="lp-card-label">ESCROW BALANCE METER · STASH #1</div>
-                  <div class="lp-card-title" id="escrow-stage-title">Stage 2 · Origin Handover Complete</div>
+                  <div class="lp-card-title" id="escrow-stage-title">Stage 2 · Buyer 1 Delivered</div>
                 </div>
-                <span class="lp-mono lp-escrow-balance" id="escrow-balance-val">$159.00 TUSDC</span>
+                <span class="lp-mono lp-escrow-balance" id="escrow-balance-val">$691.00 TUSDC</span>
               </div>
 
               <div class="lp-meter-track" aria-label="Escrow remaining balance">
-                <div class="lp-meter-fill" id="escrow-meter-fill" style="width: 14%"></div>
+                <div class="lp-meter-fill" id="escrow-meter-fill" style="width: 60%"></div>
               </div>
 
               <div class="lp-stage-pills" role="group" aria-label="Settlement stage">
                 <button type="button" class="lp-stage-btn" data-escrow-stage="0">
-                  1. Auto-Locked<br /><span class="lp-mono">$1,159</span>
+                  1. Pickup Confirmed<br /><span class="lp-mono">$1,159 · $0 out</span>
                 </button>
                 <button type="button" class="lp-stage-btn is-active" data-escrow-stage="1">
-                  2. Origin Handover<br /><span class="lp-mono">$159 left</span>
+                  2. Buyer 1 Delivered<br /><span class="lp-mono">$691 left</span>
                 </button>
                 <button type="button" class="lp-stage-btn" data-escrow-stage="2">
                   3. All Legs Settled<br /><span class="lp-mono">$0.00</span>
@@ -606,16 +607,16 @@
 
               <div class="lp-ledger" id="escrow-breakdown">
                 <div class="lp-ledger-row">
-                  <span>Supplier Goods (Stage 1 Handover)</span>
-                  <span class="lp-mono lp-val-live" id="escrow-supplier">Released · $1,000.00</span>
+                  <span>Supplier Goods (per-buyer delivery)</span>
+                  <span class="lp-mono lp-val-live" id="escrow-supplier">Released $420 / $1,000</span>
                 </div>
                 <div class="lp-ledger-row">
                   <span>Rider Payout Pool (75% of freight)</span>
-                  <span class="lp-mono" id="escrow-rider">In Escrow · $119.25</span>
+                  <span class="lp-mono" id="escrow-rider">Released $36.00 / $119.25</span>
                 </div>
                 <div class="lp-ledger-row">
                   <span>Distributor Pool (25% of freight)</span>
-                  <span class="lp-mono" id="escrow-dist">In Escrow · $39.75</span>
+                  <span class="lp-mono" id="escrow-dist">Released $12.00 / $39.75</span>
                 </div>
               </div>
             </div>
@@ -641,7 +642,7 @@
                 </div>
                 <div class="lp-passkey-row">
                   <span class="lp-stat-label">LEG RELEASE</span>
-                  <span class="lp-mono">Rider $36.00 (75%) · Distributor $12.00 (25%)</span>
+                  <span class="lp-mono">Supplier $310 · Rider $36 (75%) · Hub $12 (25%)</span>
                 </div>
               </div>
 
@@ -696,7 +697,7 @@
               <button type="button" class="lp-tl-step" data-tl-step="1">
                 <span class="lp-tl-index">02</span>
                 <strong>Locked</strong>
-                <span>Origin handover &amp; transit</span>
+                <span>Pickup confirmed &amp; transit</span>
               </button>
               <button type="button" class="lp-tl-step is-active" data-tl-step="2">
                 <span class="lp-tl-index">03</span>

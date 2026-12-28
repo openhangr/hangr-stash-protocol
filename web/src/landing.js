@@ -6,7 +6,7 @@
 // =========================================================
 const PIN_READOUTS = {
   origin:
-    '<strong>Gikomba Wholesale (Origin)</strong> · Supplier releases goods on Stage 1 handover ($1,000 TUSDC).',
+    '<strong>Gikomba Wholesale (Origin)</strong> · Rider confirms pickup here ($0 released); Supplier is paid per-buyer on doorstep delivery ($1,000 TUSDC total).',
   buyer1:
     '<strong>Buyer 1 · Location A</strong> · Anchor buyer on Kilimani Rd (Core 1.0×). Deposit dropped $120 → $48 on lock.',
   buyer2:
@@ -39,7 +39,7 @@ const CHAT_SCRIPT = [
     who: 'Soroban Contract',
     time: '10:11',
     system: true,
-    text: 'Auto-Locked Stash #1 · Buyer 1 savings unlocked ($72.00 TUSDC claimable). Ready for Origin Handover.',
+    text: 'Auto-Locked Stash #1 · Buyer 1 savings unlocked ($72.00 TUSDC claimable). Ready for Rider pickup confirmation.',
   },
 ];
 
@@ -271,7 +271,7 @@ function initDepositCurve() {
 // =========================================================
 const ESCROW_STAGES = [
   {
-    title: 'Stage 1 · Auto-Locked in Escrow',
+    title: 'Stage 1 · Pickup Confirmed ($0 Released)',
     balance: '$1,159.00 TUSDC',
     pct: 100,
     supplier: 'In Escrow · $1,000.00',
@@ -279,12 +279,12 @@ const ESCROW_STAGES = [
     dist: 'In Escrow · $39.75',
   },
   {
-    title: 'Stage 2 · Origin Handover Complete',
-    balance: '$159.00 TUSDC',
-    pct: 14,
-    supplier: 'Released · $1,000.00',
-    rider: 'In Escrow · $119.25',
-    dist: 'In Escrow · $39.75',
+    title: 'Stage 2 · Buyer 1 Delivered',
+    balance: '$691.00 TUSDC',
+    pct: 60,
+    supplier: 'Released $420 / $1,000',
+    rider: 'Released $36.00 / $119.25',
+    dist: 'Released $12.00 / $39.75',
   },
   {
     title: 'Stage 3 · All 3 Legs Settled',
@@ -337,7 +337,7 @@ function initSettlementScene() {
       }
       if (leg2) leg2.classList.add('is-done');
       if (leg2Status) leg2Status.textContent = 'Settled · Passkey P-256';
-      if (note) note.textContent = 'Rider +$36.00 · Distributor +$12.00 released';
+      if (note) note.textContent = 'Supplier +$310.00 · Rider +$36.00 · Hub +$12.00 released';
     });
   }
 }
@@ -347,7 +347,7 @@ function initSettlementScene() {
 // =========================================================
 const TIMELINE_DETAILS = [
   '<strong>Pooling Phase:</strong> Buyers within the corridor geo-fence join and deposit along the dynamic curve. Anyone can trigger <code>lock_stash()</code> once quorum or the pooling deadline is reached.',
-  '<strong>Locked (In Transit):</strong> Savings refunds unlock immediately for early buyers. Stage 1 Origin Handover pays the Supplier <code>total_goods</code>; riders begin doorstep deliveries.',
+  '<strong>Locked (In Transit):</strong> Savings refunds unlock immediately for early buyers. Stage 1 Pickup unlocks doorstep deliveries with zero funds released; each buyer’s confirmation atomically pays the Supplier, Rider, and Distributor.',
   '<strong>Grace Window Active:</strong> Late riders can still complete valid doorstep attestations and receive payment. Buyer refund claims remain locked until <code>grace_deadline</code> expires to prevent race-condition clawbacks.',
   '<strong>Hard Cutoff (now &gt; grace_deadline):</strong> Further delivery attestations revert with <code>DeliveryWindowClosed</code>. Any unsettled buyer leg unlocks <code>claim_refund()</code>, transitioning cleanly to <code>PartiallySettled</code> or <code>Cancelled</code>.',
 ];
