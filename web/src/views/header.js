@@ -89,7 +89,7 @@ function renderAccountPopover(activeSigner) {
       bodyHtml = `
         <div class="pop-roles">${rolesHtml}</div>
         <div class="pop-actions">
-          <button type="button" class="hdr-btn hdr-btn-primary" id="btn-mint-tusdc" ${busy ? 'disabled' : ''}>
+          <button type="button" class="hdr-btn" id="btn-mint-tusdc" ${busy ? 'disabled' : ''}>
             +$1,000 TUSDC
           </button>
           <button type="button" class="hdr-btn" id="btn-reset-sandbox" ${busy ? 'disabled' : ''}>

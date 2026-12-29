@@ -1,5 +1,6 @@
 import { accountExplorerUrl, shortAddr, txExplorerUrl } from '../config.js';
 import { formatTusdc } from '../soroban.js';
+import { formatKes, loadRampSponsor } from '../mpesaRamp.js';
 import { loadSpendingHistory } from '../wallet.js';
 import {
   cleanLabel,
@@ -13,11 +14,17 @@ import {
 
 function renderSpendingHistorySection(activeSigner) {
   const parentAddr = activeSigner?.publicKey || null;
-  const userHistory = parentAddr
-    ? loadSpendingHistory().filter(
-        (item) => item.parentPublicKey === parentAddr || item.address === parentAddr
-      )
-    : [];
+  const rampAddr = loadRampSponsor()?.publicKey || null;
+  const allHistory = loadSpendingHistory();
+  const userHistory = allHistory.filter((item) => {
+    if (parentAddr && (item.parentPublicKey === parentAddr || item.address === parentAddr)) {
+      return true;
+    }
+    if (rampAddr && item.parentPublicKey === rampAddr) {
+      return true;
+    }
+    return false;
+  });
   const filter = state.historyFilter || 'all';
   const filtered =
     filter === 'all'
@@ -102,12 +109,14 @@ function renderSpendingHistorySection(activeSigner) {
 export function renderWalletsTab(activeSigner) {
   const allEphemerals = listAllEphemeralRecords();
   const parentAddr = activeSigner?.publicKey || null;
+  const mpesaEphemerals = allEphemerals.filter((e) => e.fundingSource === 'mpesa');
+  const walletEphemerals = allEphemerals.filter((e) => e.fundingSource !== 'mpesa');
   const myEphemerals = parentAddr
-    ? allEphemerals.filter((e) => e.parentPublicKey === parentAddr)
+    ? walletEphemerals.filter((e) => e.parentPublicKey === parentAddr)
     : [];
   const otherEphemerals = parentAddr
-    ? allEphemerals.filter((e) => e.parentPublicKey !== parentAddr)
-    : allEphemerals;
+    ? walletEphemerals.filter((e) => e.parentPublicKey !== parentAddr)
+    : walletEphemerals;
 
   const balMap = state.walletBalances.byAddress;
   const parentInfo = parentAddr ? balMap[parentAddr] : null;
@@ -117,7 +126,7 @@ export function renderWalletsTab(activeSigner) {
   let activeEphTusdc = 0n;
   let activeEphXlm = 0;
   let activeEphCount = 0;
-  for (const eph of myEphemerals) {
+  for (const eph of [...mpesaEphemerals, ...myEphemerals]) {
     if (eph.status === 'active') {
       activeEphCount += 1;
       const info = balMap[eph.publicKey];
@@ -155,10 +164,29 @@ export function renderWalletsTab(activeSigner) {
         : isActive
           ? '—'
           : '0.00 XLM (closed)';
+    const isMpesa = eph.fundingSource === 'mpesa';
     const sponsoredBadge =
-      info?.numSponsored > 0
-        ? '<span class="wallet-tag is-sponsored">Sponsored reserve</span>'
-        : '';
+      isMpesa
+        ? '<span class="wallet-tag is-mpesa">M-Pesa Ramp</span>'
+        : info?.numSponsored > 0
+          ? '<span class="wallet-tag is-sponsored">Sponsored reserve</span>'
+          : '';
+    const lifecycleLinks = [
+      eph.createTx
+        ? `<a class="hc-link" href="${txExplorerUrl(eph.createTx)}" target="_blank" rel="noreferrer">birth ↗</a>`
+        : '',
+      eph.mergeTx
+        ? `<a class="hc-link" href="${txExplorerUrl(eph.mergeTx)}" target="_blank" rel="noreferrer">merged ↗</a>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const mpesaPayoutLine =
+      isMpesa && !isActive && eph.mpesaPayoutReceipt
+        ? `<div class="wallet-mpesa-note">B2C ${escapeHtml(eph.mpesaPayoutReceipt)}${eph.mpesaPayoutKes > 0 ? ` · ${formatKes(eph.mpesaPayoutKes)} returned` : ' · 0 XLM left behind'}</div>`
+        : isMpesa && eph.mpesaReceipt
+          ? `<div class="wallet-mpesa-note">STK ${escapeHtml(eph.mpesaReceipt)} · ${formatKes(eph.mpesaPaidKes || 0)} · no persistent wallet</div>`
+          : '';
 
     const loadedStashMatches =
       state.stash && Number(state.stash.id) === Number(eph.stashId) ? state.stash : null;
@@ -180,17 +208,19 @@ export function renderWalletsTab(activeSigner) {
             <span class="wallet-bal-xlm">${xlmStr}</span>
           </div>
         </div>
+        ${mpesaPayoutLine}
         <div class="wallet-row-meta">
           <span class="wallet-addr-wrap">
             <span>${escapeHtml(eph.parentLabel || 'Buyer')}</span>
             <span>·</span>
             <a class="hc-link" href="${accountExplorerUrl(eph.publicKey)}" target="_blank" rel="noreferrer">${shortAddr(eph.publicKey, 6, 5)}</a>
+            ${lifecycleLinks ? `<span>·</span>${lifecycleLinks}` : ''}
           </span>
           <span class="wallet-row-actions">
             <button type="button" class="wallet-mini-btn" data-select-stash="${eph.stashId}">Open</button>
             ${
               allowSweep && isActive
-                ? `<button type="button" class="wallet-mini-btn is-accent" data-sweep-ephemeral-stash="${eph.stashId}" ${sweepDisabled ? 'disabled' : ''} ${sweepEligibility.reason ? `title="${escapeHtml(sweepEligibility.reason)}"` : ''}>${sweepEligibility.canSweep ? 'Sweep &amp; merge' : 'In escrow'}</button>`
+                ? `<button type="button" class="wallet-mini-btn is-accent" data-sweep-ephemeral-stash="${eph.stashId}" data-sweep-ephemeral-addr="${escapeHtml(eph.publicKey)}" ${sweepDisabled ? 'disabled' : ''} ${sweepEligibility.reason ? `title="${escapeHtml(sweepEligibility.reason)}"` : ''}>${sweepEligibility.canSweep ? (isMpesa ? 'Close &amp; B2C' : 'Sweep &amp; merge') : 'In escrow'}</button>`
                 : ''
             }
           </span>
@@ -243,7 +273,7 @@ export function renderWalletsTab(activeSigner) {
                   <a class="hc-link" href="${accountExplorerUrl(activeSigner.publicKey)}" target="_blank" rel="noreferrer">${shortAddr(activeSigner.publicKey, 8, 6)}</a>
                   <span class="wallet-row-actions">
                     <button type="button" class="wallet-mini-btn" id="btn-wallet-copy-addr" data-copy-addr="${escapeHtml(activeSigner.publicKey)}">Copy</button>
-                    <button type="button" class="wallet-mini-btn is-accent" id="btn-wallet-mint-tusdc" ${busy ? 'disabled' : ''}>+1,000 TUSDC</button>
+                    <button type="button" class="wallet-mini-btn" id="btn-wallet-mint-tusdc" ${busy ? 'disabled' : ''}>+1,000 TUSDC</button>
                   </span>
                 </div>
               </div>
@@ -255,6 +285,20 @@ export function renderWalletsTab(activeSigner) {
             `
         }
       </div>
+
+      ${
+        mpesaEphemerals.length > 0
+          ? `
+            <div class="wallet-section">
+              <div class="wallet-section-head">
+                <span>M-Pesa ephemeral wallets (${mpesaEphemerals.length})</span>
+                <span class="wallet-section-hint">Wallet-less · born on STK, deleted on merge</span>
+              </div>
+              ${mpesaEphemerals.map((eph) => renderEphemeralRow(eph, true)).join('')}
+            </div>
+          `
+          : ''
+      }
 
       <div class="wallet-section">
         <div class="wallet-section-head">

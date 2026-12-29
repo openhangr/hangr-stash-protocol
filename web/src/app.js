@@ -2,7 +2,9 @@ import './app.css';
 import { formatTusdc, parseTusdc } from './soroban.js';
 import { inferRouteName, offsetMetersToCoords } from './presets.js';
 import { buildDefaultCreateForm, readCreateFormValues } from './components/createStash.js';
+import { renderMpesaModal, renderMpesaSmsToast } from './components/mpesaModal.js';
 import { tickTimelineCountdowns } from './components/timelineBar.js';
+import { formatKes, tusdcStroopsToKes } from './mpesaRamp.js';
 import { clearSpendingHistory, saveSandbox } from './wallet.js';
 import {
   escapeHtml,
@@ -13,19 +15,24 @@ import {
   state,
 } from './state.js';
 import {
+  clearAllLocalAppData,
   handleAttestBuyerDelivery,
   handleAttestBuyerDeliveryPasskey,
   handleAttestOriginHandover,
   handleClaimDeliveryWithCode,
   handleClaimRefund,
   handleClaimSavings,
+  handleCloseMpesaModal,
+  handleConfirmMpesaJoin,
   handleConnectFreighter,
   handleCreateStashSubmit,
+  handleDismissMpesaSmsToast,
   handleGeoPick,
   handleJoinStashSubmit,
   handleLockStash,
   handleManualSweepEphemeral,
   handleMintTusdc,
+  handleOpenMpesaModal,
   handleResetSandbox,
   handleReleaseBuyerDelivery,
   handleSetupSandbox,
@@ -69,7 +76,9 @@ function renderFieldPad(activeSigner) {
       : '';
 
   const activeEphCount = listAllEphemeralRecords().filter(
-    (e) => e.status === 'active' && (!activeSigner || e.parentPublicKey === activeSigner.publicKey)
+    (e) =>
+      e.status === 'active' &&
+      (e.fundingSource === 'mpesa' || !activeSigner || e.parentPublicKey === activeSigner.publicKey)
   ).length;
 
   let bodyHtml = '';
@@ -127,6 +136,8 @@ function render() {
         ${renderMapColumn()}
         ${renderFieldPad(activeSigner)}
       </main>
+      ${renderMpesaModal()}
+      ${renderMpesaSmsToast()}
     </div>
   `;
 
@@ -147,7 +158,7 @@ function bindEvents() {
   }
 
   // Open create form
-  ['btn-open-create', 'btn-open-create-list'].forEach((id) => {
+  ['btn-open-create', 'btn-open-create-list', 'btn-open-create-composer'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) {
       el.addEventListener('click', () => {
@@ -176,8 +187,16 @@ function bindEvents() {
     });
   }
 
+  const acctPop = document.getElementById('account-popover');
+  if (acctPop) {
+    acctPop.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+  }
+
   document.querySelectorAll('[data-wallet-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       state.walletMode = btn.dataset.walletMode;
       state.activeBalance = null;
       render();
@@ -186,11 +205,15 @@ function bindEvents() {
   });
 
   document.querySelectorAll('[data-switch-role]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       if (!state.sandbox) return;
+      const fromPopover = Boolean(btn.closest('#account-popover'));
+      if (fromPopover) e.stopPropagation();
       state.sandbox.activeRole = btn.dataset.switchRole;
       saveSandbox(state.sandbox);
-      state.showAccountMenu = false;
+      if (!fromPopover) {
+        state.showAccountMenu = false;
+      }
       state.activeBalance = null;
       render();
       refreshActiveBalance();
@@ -351,20 +374,68 @@ function bindEvents() {
     goodsInput.addEventListener('input', () => {
       state.joinForm.goodsAmountTusdc = goodsInput.value;
       const btn = document.getElementById('btn-join-stash');
-      if (btn && state.geo.quoteStroops !== null) {
+      const mpesaBtn = document.getElementById('btn-open-mpesa-modal');
+      const mpesaNoWalletBtn = document.getElementById('btn-open-mpesa-modal-nowallet');
+      if (state.geo.quoteStroops !== null) {
         try {
           const g = parseTusdc(goodsInput.value);
           if (g > 0n) {
-            btn.textContent = `Join · $${formatTusdc(g + state.geo.quoteStroops)}`;
-            btn.disabled = false;
+            const total = g + state.geo.quoteStroops;
+            if (btn) {
+              btn.textContent = `Wallet · $${formatTusdc(total)}`;
+              btn.disabled = false;
+            }
+            if (mpesaBtn) {
+              mpesaBtn.textContent = `Pay M-Pesa · ${formatKes(tusdcStroopsToKes(total))}`;
+              mpesaBtn.disabled = false;
+            }
+            if (mpesaNoWalletBtn) {
+              mpesaNoWalletBtn.textContent = `Pay M-Pesa · ${formatKes(tusdcStroopsToKes(total))}`;
+              mpesaNoWalletBtn.disabled = false;
+            }
             return;
           }
         } catch {
           // invalid number
         }
-        btn.disabled = true;
+        if (btn) btn.disabled = true;
+        if (mpesaBtn) mpesaBtn.disabled = true;
+        if (mpesaNoWalletBtn) mpesaNoWalletBtn.disabled = true;
       }
     });
+  }
+
+  ['btn-open-mpesa-modal', 'btn-open-mpesa-modal-nowallet'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', handleOpenMpesaModal);
+  });
+
+  ['btn-close-mpesa-modal', 'btn-cancel-mpesa-modal', 'btn-done-mpesa-modal'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', handleCloseMpesaModal);
+  });
+
+  const mpesaOverlay = document.getElementById('mpesa-modal-overlay');
+  if (mpesaOverlay) {
+    mpesaOverlay.addEventListener('click', (e) => {
+      if (e.target === mpesaOverlay) handleCloseMpesaModal();
+    });
+  }
+
+  const mpesaForm = document.getElementById('mpesa-stk-form');
+  if (mpesaForm) {
+    mpesaForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const phone = document.getElementById('mpesa-phone-input')?.value || '';
+      const pin = document.getElementById('mpesa-pin-input')?.value || '';
+      const regPk = Boolean(document.getElementById('mpesa-passkey-check')?.checked);
+      handleConfirmMpesaJoin({ phone, pin, registerPasskey: regPk });
+    });
+  }
+
+  const dismissMpesaToast = document.getElementById('btn-dismiss-mpesa-toast');
+  if (dismissMpesaToast) {
+    dismissMpesaToast.addEventListener('click', handleDismissMpesaSmsToast);
   }
 
   const ephCheck = document.getElementById('join-use-ephemeral');
@@ -400,8 +471,10 @@ function bindEvents() {
     btn.addEventListener('click', () => handleClaimSavings(btn.dataset.claimSavingsBuyer));
   });
 
-  const attestOrigin = document.getElementById('btn-attest-origin');
-  if (attestOrigin) attestOrigin.addEventListener('click', handleAttestOriginHandover);
+  ['btn-attest-origin', 'btn-attest-origin-composer'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', handleAttestOriginHandover);
+  });
 
   document.querySelectorAll('[data-attest-wallet-buyer]').forEach((btn) => {
     btn.addEventListener('click', () => handleAttestBuyerDelivery(btn.dataset.attestWalletBuyer));
@@ -509,7 +582,10 @@ function bindEvents() {
 
   document.querySelectorAll('[data-sweep-ephemeral-stash]').forEach((btn) => {
     btn.addEventListener('click', () =>
-      handleManualSweepEphemeral(Number(btn.dataset.sweepEphemeralStash))
+      handleManualSweepEphemeral(
+        Number(btn.dataset.sweepEphemeralStash),
+        btn.dataset.sweepEphemeralAddr || null
+      )
     );
   });
 
@@ -539,6 +615,20 @@ document.addEventListener('click', (e) => {
 setInterval(() => {
   tickTimelineCountdowns();
 }, 1000);
+
+// Support ?reset=1 URL param to wipe all local wallets, ephemeral sessions, M-Pesa & chat receipts
+if (new URLSearchParams(window.location.search).get('reset') === '1') {
+  clearAllLocalAppData();
+  state.sandbox = null;
+  state.freighterAddress = null;
+  state.activeBalance = null;
+  state.txLog = [];
+  state.walletBalances = { loading: false, lastUpdated: null, byAddress: {} };
+  state.mpesaSmsToast = null;
+  state.createForm = buildDefaultCreateForm(state.createForm.presetId, null);
+  state.notice = 'Cleared all local wallets, ephemeral sessions, M-Pesa history, and chat receipts.';
+  window.history.replaceState({}, '', window.location.pathname);
+}
 
 // Boot
 render();

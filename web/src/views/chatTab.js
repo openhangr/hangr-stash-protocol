@@ -10,11 +10,13 @@ import {
 import { classifyGeoPoint, friendlyScopeLabel, inferRouteName } from '../presets.js';
 import { computeRefundBreakdown, formatVerbCountdown } from '../components/timelineBar.js';
 import { getEphemeralWallet } from '../wallet.js';
+import { formatKes, tusdcStroopsToKes } from '../mpesaRamp.js';
 import {
   BPS_DENOMINATOR,
   cleanLabel,
   escapeHtml,
   findBuyerLegForParent,
+  findMpesaBuyerContextForStash,
   findSandboxRoleIdForAddress,
   friendlyStatus,
   getEphemeralSweepEligibility,
@@ -598,9 +600,9 @@ function renderBuyerStream(ctx) {
             <span class="hc-sender is-system">Unjoined Ephemeral Wallet</span>
             <span class="hc-tag is-amber">${escapeHtml(shortAddr(myEphemeral.publicKey))}</span>
           </div>
-          <p class="hc-body">An active ephemeral wallet was funded for this Stash before joining completed. Join now to reuse it, or sweep &amp; merge funds back to your main wallet.</p>
+          <p class="hc-body">An active ephemeral wallet was funded for this Stash before joining completed. Join now to reuse it, or sweep &amp; merge funds back.</p>
           <div class="hc-actions">
-            <button type="button" class="hc-btn" data-sweep-ephemeral-stash="${stash.id}" ${busy ? 'disabled' : ''}>
+            <button type="button" class="hc-btn" data-sweep-ephemeral-stash="${stash.id}" data-sweep-ephemeral-addr="${escapeHtml(myEphemeral.publicKey)}" ${busy ? 'disabled' : ''}>
               Sweep &amp; Merge Back
             </button>
           </div>
@@ -651,13 +653,17 @@ function renderBuyerStream(ctx) {
   let ephSubHtml = '';
   let ephActionHtml = '';
   if (myEphemeral && myEphemeral.publicKey === myBuyer.buyer) {
+    const isMpesa = myEphemeral.fundingSource === 'mpesa';
     if (myEphemeral.status === 'swept') {
       const mergeLink = myEphemeral.mergeTx
         ? `<a href="${txExplorerUrl(myEphemeral.mergeTx)}" target="_blank" rel="noreferrer" class="hc-link">Merge tx ↗</a>`
         : '';
+      const mpesaClosedText = isMpesa
+        ? `M-Pesa ${escapeHtml(myEphemeral.mpesaMaskedPhone || '')} → Ephemeral ${escapeHtml(shortAddr(myEphemeral.publicKey))} · closed (0 XLM)${myEphemeral.mpesaPayoutReceipt ? ` · B2C ${escapeHtml(myEphemeral.mpesaPayoutReceipt)}` : ''}`
+        : `Ephemeral ${escapeHtml(shortAddr(myEphemeral.publicKey))} · swept &amp; merged ✓`;
       ephSubHtml = `
         <div class="hc-sub">
-          <span>Ephemeral ${escapeHtml(shortAddr(myEphemeral.publicKey))} · swept &amp; merged ✓</span>
+          <span>${mpesaClosedText}</span>
           ${mergeLink}
         </div>
       `;
@@ -665,17 +671,20 @@ function renderBuyerStream(ctx) {
       const createLink = myEphemeral.createTx
         ? `<a href="${txExplorerUrl(myEphemeral.createTx)}" target="_blank" rel="noreferrer" class="hc-link">Wallet tx ↗</a>`
         : '';
+      const mpesaActiveText = isMpesa
+        ? `Born from M-Pesa ${escapeHtml(myEphemeral.mpesaMaskedPhone || '')} (${escapeHtml(myEphemeral.mpesaReceipt || 'STK')}) → Ephemeral ${escapeHtml(shortAddr(myEphemeral.publicKey))} · active`
+        : `Ephemeral ${escapeHtml(shortAddr(myEphemeral.publicKey))} · active (auto-signs)`;
       ephSubHtml = `
         <div class="hc-sub">
-          <span>Ephemeral ${escapeHtml(shortAddr(myEphemeral.publicKey))} · active (auto-signs)</span>
+          <span>${mpesaActiveText}</span>
           ${createLink}
         </div>
       `;
       if (legIsTerminal) {
         ephActionHtml = `
           <div class="hc-actions">
-            <button type="button" class="hc-btn" data-sweep-ephemeral-stash="${stash.id}" ${busy ? 'disabled' : ''}>
-              Sweep &amp; Merge Ephemeral Wallet
+            <button type="button" class="hc-btn" data-sweep-ephemeral-stash="${stash.id}" data-sweep-ephemeral-addr="${escapeHtml(myEphemeral.publicKey)}" ${busy ? 'disabled' : ''}>
+              ${isMpesa ? 'Close Wallet &amp; Payout to M-Pesa' : 'Sweep &amp; Merge Ephemeral Wallet'}
             </button>
           </div>
         `;
@@ -919,10 +928,79 @@ function renderComposer(stash, activeSigner) {
   const busy = Boolean(state.busyLabel);
 
   if (!activeSigner) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const isFull = stash.buyers.length >= stash.max_buyers;
+    const pastDeadline = nowSec > stash.pooling_deadline;
+    const mpesaCtx = findMpesaBuyerContextForStash(stash);
+
+    if (stash.status === 'Pooling' && !isFull && !pastDeadline && !mpesaCtx.leg) {
+      const cls = classifyGeoPoint(stash.to_zone, state.geo.lat_e6, state.geo.lon_e6);
+      let goodsStroops = null;
+      try {
+        goodsStroops = parseTusdc(state.joinForm.goodsAmountTusdc);
+      } catch {
+        goodsStroops = null;
+      }
+      const totalPull =
+        goodsStroops !== null && state.geo.quoteStroops !== null
+          ? goodsStroops + state.geo.quoteStroops
+          : null;
+      const canMpesaJoin =
+        !busy &&
+        cls.ring !== 'Outside' &&
+        goodsStroops !== null &&
+        goodsStroops > 0n &&
+        state.geo.quoteStroops !== null;
+
+      return `
+        <div class="hc-composer">
+          <div class="hc-compose-row">
+            <label class="hc-input-wrap" title="Goods order amount in TUSDC">
+              <span>$</span>
+              <input
+                id="join-goods-amount"
+                name="goodsAmountTusdc"
+                type="number"
+                step="0.01"
+                min="0.01"
+                value="${escapeHtml(state.joinForm.goodsAmountTusdc)}"
+                ${busy ? 'disabled' : ''}
+                required
+              />
+            </label>
+
+            <div style="flex:1;"></div>
+
+            <button type="button" id="btn-open-mpesa-modal-nowallet" class="hc-btn hc-btn-mpesa" ${canMpesaJoin ? '' : 'disabled'}>
+              ${
+                busy
+                  ? escapeHtml(state.busyLabel)
+                  : totalPull !== null
+                    ? `Pay M-Pesa · ${formatKes(tusdcStroopsToKes(totalPull))}`
+                    : 'Pay with M-Pesa'
+              }
+            </button>
+
+            <button type="button" class="hc-btn" id="btn-setup-sandbox-composer" ${busy ? 'disabled' : ''}>
+              Demo Roles
+            </button>
+          </div>
+          <div class="hc-compose-hint">
+            <span>No wallet needed · M-Pesa spawns a disposable CAP-33 Stellar account</span>
+            <span>${state.geo.quoteStroops !== null ? `+$${formatTusdc(state.geo.quoteStroops)} freight` : ''}</span>
+          </div>
+        </div>
+      `;
+    }
+
     return `
       <div class="hc-composer">
         <div class="hc-compose-row" style="justify-content:space-between;">
-          <span style="font-size:12px;color:var(--fp-muted);">Ready to transact on Testnet</span>
+          <span style="font-size:12px;color:var(--fp-muted);">${
+            mpesaCtx.leg
+              ? `Joined via M-Pesa (${escapeHtml(mpesaCtx.ephemeral?.mpesaMaskedPhone || 'ephemeral')})`
+              : 'Ready to transact on Testnet'
+          }</span>
           <button type="button" class="hc-btn hc-btn-primary" id="btn-setup-sandbox-composer" ${busy ? 'disabled' : ''}>
             ${busy ? escapeHtml(state.busyLabel) : 'Setup Demo Accounts'}
           </button>
@@ -996,18 +1074,26 @@ function renderComposer(stash, activeSigner) {
 
             <div style="flex:1;"></div>
 
-            <button type="submit" id="btn-join-stash" class="hc-btn hc-btn-primary" ${canJoin ? '' : 'disabled'}>
+            <button type="button" id="btn-open-mpesa-modal" class="hc-btn hc-btn-mpesa" title="Pay with M-Pesa on-ramp — spawns a wallet-less CAP-33 ephemeral account" ${canJoin ? '' : 'disabled'}>
               ${
                 busy
                   ? escapeHtml(state.busyLabel)
                   : totalPull !== null
-                    ? `Join · $${formatTusdc(totalPull)}`
-                    : 'Join Stash'
+                    ? `Pay M-Pesa · ${formatKes(tusdcStroopsToKes(totalPull))}`
+                    : 'Pay with M-Pesa'
+              }
+            </button>
+
+            <button type="submit" id="btn-join-stash" class="hc-btn" title="Join using connected TUSDC wallet balance" ${canJoin ? '' : 'disabled'}>
+              ${
+                totalPull !== null
+                  ? `Wallet · $${formatTusdc(totalPull)}`
+                  : 'Wallet'
               }
             </button>
           </div>
           <div class="hc-compose-hint">
-            <span>As ${escapeHtml(activeName)}${state.joinForm.useEphemeralWallet ? ' (ephemeral session)' : ''} · ${cls.ring === 'Outside' ? 'Move pin inside rings on map' : 'Tap map to move pin'}</span>
+            <span>M-Pesa on-ramp spawns a disposable CAP-33 Stellar account · ${cls.ring === 'Outside' ? 'Move pin inside rings on map' : 'Tap map to move pin'}</span>
             <span>${state.geo.quoteStroops !== null ? `+$${formatTusdc(state.geo.quoteStroops)} freight` : ''}</span>
           </div>
         </form>
@@ -1028,29 +1114,202 @@ function renderComposer(stash, activeSigner) {
           <span style="font-size:12px;color:var(--fp-muted);">
             ${
               isFull
-                ? 'Group is full'
+                ? 'Step 2 · Group is full — lock to finalize freight split'
                 : pastDeadline
-                  ? 'Join window closed'
+                  ? 'Step 2 · Join window closed — lock Stash'
                   : isOperatorOrRider
-                    ? `Pooling (${stash.buyers.length}/${stash.max_buyers} joined)`
-                    : `${escapeHtml(activeName)} joined`
+                    ? `Step 1 · Pool buyers (${stash.buyers.length}/${stash.max_buyers} joined)`
+                    : `✓ ${escapeHtml(activeName)} joined (${stash.buyers.length}/${stash.max_buyers})`
             }
           </span>
           <div style="display:flex;gap:6px;">
             ${
               nextBuyerRole && !isFull && !pastDeadline
-                ? `<button type="button" class="hc-btn hc-btn-primary" data-switch-role="${nextBuyerRole}" ${busy ? 'disabled' : ''}>Switch to ${escapeHtml(state.sandbox.actors[nextBuyerRole].label)}</button>`
+                ? `<button type="button" class="hc-btn hc-btn-primary" data-switch-role="${nextBuyerRole}" ${busy ? 'disabled' : ''}>Next: ${escapeHtml(state.sandbox.actors[nextBuyerRole].label)} →</button>`
                 : ''
             }
             ${
               isFull || pastDeadline
-                ? `<button type="button" class="hc-btn hc-btn-primary" id="btn-lock-stash-composer" ${busy ? 'disabled' : ''}>Lock Stash</button>`
+                ? `<button type="button" class="hc-btn hc-btn-primary" id="btn-lock-stash-composer" ${busy ? 'disabled' : ''}>Lock Stash →</button>`
                 : ''
             }
           </div>
         </div>
       </div>
     `;
+  }
+
+  // ---- Guided Tutorial Bar for Locked / Completed / Refundable Stashes ----
+  const riderRoleId = findSandboxRoleIdForAddress(stash.rider);
+  const isRiderActive = activePk === stash.rider;
+  const windowOpen = stash.status === 'Locked' && nowSec <= stash.grace_deadline;
+  const settledCount = stash.buyers.filter((b) => b.delivery_released).length;
+  const totalBuyers = stash.buyers.length;
+
+  // Step 3: Locked & awaiting Rider pickup
+  if (stash.status === 'Locked' && !stash.origin_handover_attested && windowOpen) {
+    if (isRiderActive) {
+      return `
+        <div class="hc-composer">
+          <div class="hc-compose-row" style="justify-content:space-between;">
+            <span style="font-size:12px;color:var(--fp-muted);">
+              Step 3 · Collect all ${totalBuyers} package${totalBuyers === 1 ? '' : 's'} from Supplier
+            </span>
+            <button type="button" class="hc-btn hc-btn-primary" id="btn-attest-origin-composer" ${busy ? 'disabled' : ''}>
+              ${busy ? escapeHtml(state.busyLabel) : 'Confirm Pickup →'}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+    if (riderRoleId) {
+      return `
+        <div class="hc-composer">
+          <div class="hc-compose-row" style="justify-content:space-between;">
+            <span style="font-size:12px;color:var(--fp-muted);">
+              Step 3 · Stash locked! Send Rider to collect packages
+            </span>
+            <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${riderRoleId}" ${busy ? 'disabled' : ''}>
+              Next: Rider →
+            </button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  // Step 4: Pickup confirmed — guide each buyer through delivery confirmation & savings
+  if (
+    (stash.status === 'Locked' && stash.origin_handover_attested && windowOpen) ||
+    stash.status === 'Completed' ||
+    stash.status === 'PartiallySettled'
+  ) {
+    // Check if the active buyer has an immediate pending action
+    const myLeg = findBuyerLegForParent(stash, activePk);
+    if (myLeg) {
+      const mySavings = getUnclaimedSavings(stash, myLeg);
+      if (mySavings > 0n) {
+        return `
+          <div class="hc-composer">
+            <div class="hc-compose-row" style="justify-content:space-between;">
+              <span style="font-size:12px;color:var(--fp-muted);">
+                ${escapeHtml(activeName)} · $${formatTusdc(mySavings)} freight savings ready
+              </span>
+              <button type="button" class="hc-btn hc-btn-live" data-claim-savings-buyer="${escapeHtml(myLeg.buyer)}" ${busy ? 'disabled' : ''}>
+                ${busy ? escapeHtml(state.busyLabel) : `Claim $${formatTusdc(mySavings)} Savings →`}
+              </button>
+            </div>
+          </div>
+        `;
+      }
+      if (windowOpen && !myLeg.delivery_released && !myLeg.refunded) {
+        if (!myLeg.delivered_attested) {
+          return `
+            <div class="hc-composer">
+              <div class="hc-compose-row" style="justify-content:space-between;">
+                <span style="font-size:12px;color:var(--fp-muted);">
+                  Step 4 · ${escapeHtml(activeName)} confirm doorstep receipt (${settledCount}/${totalBuyers} done)
+                </span>
+                <button type="button" class="hc-btn hc-btn-primary" data-attest-wallet-buyer="${escapeHtml(myLeg.buyer)}" ${busy ? 'disabled' : ''}>
+                  ${busy ? escapeHtml(state.busyLabel) : 'Confirm Delivery →'}
+                </button>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="hc-composer">
+            <div class="hc-compose-row" style="justify-content:space-between;">
+              <span style="font-size:12px;color:var(--fp-muted);">
+                Step 4 · Release final freight for ${escapeHtml(activeName)}
+              </span>
+              <button type="button" class="hc-btn hc-btn-primary" data-release-delivery-buyer="${escapeHtml(myLeg.buyer)}" ${busy ? 'disabled' : ''}>
+                Release $${formatTusdc(myLeg.actual_delivery_fee)} →
+              </button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // Otherwise find the next buyer who still needs to confirm delivery or claim savings
+    const nextUnsettled = windowOpen
+      ? stash.buyers.find((b) => !b.delivery_released && !b.refunded)
+      : null;
+    const nextSavingsLeg = stash.buyers.find((b) => getUnclaimedSavings(stash, b) > 0n);
+    const nextLeg = nextUnsettled || nextSavingsLeg;
+
+    if (nextLeg) {
+      const nextRoleId = findSandboxRoleIdForAddress(nextLeg.buyer);
+      const nextName = cleanLabel(getKnownLabel(nextLeg.buyer), 'Buyer');
+      const isSavingsOnly = !nextUnsettled && Boolean(nextSavingsLeg);
+      if (nextRoleId) {
+        return `
+          <div class="hc-composer">
+            <div class="hc-compose-row" style="justify-content:space-between;">
+              <span style="font-size:12px;color:var(--fp-muted);">
+                ${
+                  isSavingsOnly
+                    ? `${escapeHtml(nextName)} still has unclaimed freight savings`
+                    : `Step 4 · ${escapeHtml(nextName)} to confirm delivery (${settledCount}/${totalBuyers} done)`
+                }
+              </span>
+              <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${nextRoleId}" ${busy ? 'disabled' : ''}>
+                Next: ${escapeHtml(nextName)} →
+              </button>
+            </div>
+          </div>
+        `;
+      }
+      // Wallet-less M-Pesa ephemeral buyer — can trigger directly since it auto-signs!
+      const mpesaCtx = findMpesaBuyerContextForStash(stash);
+      if (mpesaCtx.leg && mpesaCtx.leg.buyer === nextLeg.buyer) {
+        const mpesaSavings = getUnclaimedSavings(stash, nextLeg);
+        if (mpesaSavings > 0n) {
+          return `
+            <div class="hc-composer">
+              <div class="hc-compose-row" style="justify-content:space-between;">
+                <span style="font-size:12px;color:var(--fp-muted);">
+                  ${escapeHtml(nextName)} · $${formatTusdc(mpesaSavings)} savings ready
+                </span>
+                <button type="button" class="hc-btn hc-btn-live" data-claim-savings-buyer="${escapeHtml(nextLeg.buyer)}" ${busy ? 'disabled' : ''}>
+                  Claim M-Pesa Savings →
+                </button>
+              </div>
+            </div>
+          `;
+        }
+        if (windowOpen && !nextLeg.delivered_attested) {
+          return `
+            <div class="hc-composer">
+              <div class="hc-compose-row" style="justify-content:space-between;">
+                <span style="font-size:12px;color:var(--fp-muted);">
+                  Step 4 · ${escapeHtml(nextName)} confirm delivery (${settledCount}/${totalBuyers} done)
+                </span>
+                <button type="button" class="hc-btn hc-btn-mpesa" data-attest-wallet-buyer="${escapeHtml(nextLeg.buyer)}" ${busy ? 'disabled' : ''}>
+                  Confirm M-Pesa Delivery →
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      }
+    }
+
+    if (stash.status === 'Completed') {
+      return `
+        <div class="hc-composer">
+          <div class="hc-compose-row" style="justify-content:space-between;">
+            <span style="font-size:12px;color:var(--fp-live);font-weight:500;">
+              ✓ Stash #${stash.id} complete — all ${totalBuyers}/${totalBuyers} deliveries settled
+            </span>
+            <button type="button" class="hc-btn hc-btn-primary" id="btn-open-create-composer" ${busy ? 'disabled' : ''}>
+              + New Stash
+            </button>
+          </div>
+        </div>
+      `;
+    }
   }
 
   return `
@@ -1103,6 +1362,12 @@ export function renderChatTab(activeSigner) {
   const isRider = Boolean(activePk && activePk === stash.rider);
   const isUnderfunded = stash.total_delivery_deposited < stash.rider_base_fee;
 
+  const mpesaCtx = !isOversight && !isRider ? findMpesaBuyerContextForStash(stash) : { leg: null, ephemeral: null };
+  const directBuyer = activePk ? findBuyerLegForParent(stash, activePk) : null;
+  const directEph = activePk ? getEphemeralWallet(stash.id, activePk) : null;
+  const resolvedBuyer = directBuyer || mpesaCtx.leg || null;
+  const resolvedEph = directBuyer ? directEph : mpesaCtx.ephemeral || directEph || null;
+
   const ctx = {
     stash,
     activeSigner,
@@ -1119,8 +1384,8 @@ export function renderChatTab(activeSigner) {
         ? Math.min(100, Number((stash.total_delivery_deposited * 100n) / stash.rider_base_fee))
         : 100,
     isSupplier,
-    myBuyer: activePk ? findBuyerLegForParent(stash, activePk) : null,
-    myEphemeral: activePk ? getEphemeralWallet(stash.id, activePk) : null,
+    myBuyer: resolvedBuyer,
+    myEphemeral: resolvedEph,
     showFulfillment: ['Locked', 'Completed', 'PartiallySettled'].includes(stash.status),
     windowOpen: stash.status === 'Locked' && nowSec <= stash.grace_deadline,
     inGrace:

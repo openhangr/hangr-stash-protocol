@@ -38,6 +38,13 @@ import {
 import { getSamplePinsForZone } from './presets.js';
 import { buildDefaultCreateForm } from './components/createStash.js';
 import {
+  DEFAULT_MPESA_PHONE,
+  createEmulatedB2cPayout,
+  createEmulatedStkRequest,
+  ensureRampSponsorReady,
+  formatKes,
+} from './mpesaRamp.js';
+import {
   appendSpendingEvent,
   clearEphemeralWalletsForParents,
   clearSandbox,
@@ -255,7 +262,7 @@ export async function handleSetupSandbox() {
     state.createForm.supplier = state.sandbox.actors.supplier.publicKey;
     state.createForm.rider = state.sandbox.actors.rider.publicKey;
     state.createForm.distributor = state.sandbox.actors.distributor.publicKey;
-    state.notice = 'Demo accounts ready. Switch roles or add $1,000 TUSDC from the top-right account menu.';
+    state.notice = 'Demo accounts ready. Create a Stash or join directly via M-Pesa (no minting needed).';
     state.showAccountMenu = true;
     await refreshActiveBalance();
   } catch (err) {
@@ -267,19 +274,38 @@ export async function handleSetupSandbox() {
   }
 }
 
-export function handleResetSandbox() {
-  if (state.sandbox?.actors) {
-    const parentKeys = Object.values(state.sandbox.actors)
-      .map((a) => a?.publicKey)
-      .filter(Boolean);
-    clearEphemeralWalletsForParents(parentKeys);
+export function clearAllLocalAppData() {
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('hangr_stash_')) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    clearSandbox();
   }
-  clearSandbox();
+}
+
+export function handleResetSandbox() {
+  clearAllLocalAppData();
   state.sandbox = null;
+  state.freighterAddress = null;
   state.activeBalance = null;
+  state.txLog = [];
+  state.walletBalances = {
+    loading: false,
+    lastUpdated: null,
+    byAddress: {},
+  };
+  state.mpesaSmsToast = null;
+  state.mpesaModal.open = false;
   state.createForm = buildDefaultCreateForm(state.createForm.presetId, null);
   state.showAccountMenu = false;
-  state.notice = 'Demo accounts cleared.';
+  state.error = null;
+  state.notice = 'Cleared all local wallets, ephemeral sessions, M-Pesa history, and chat receipts.';
   requestRender();
 }
 
@@ -445,7 +471,7 @@ export async function handleJoinStashSubmit() {
 
     const availableBal = existingEphActive ? parentBal + existingEphBal : parentBal;
     if (availableBal < totalDeposit) {
-      state.error = `Insufficient TUSDC balance: you have $${formatTusdc(availableBal)} TUSDC, but joining requires $${formatTusdc(totalDeposit)} TUSDC ($${formatTusdc(goodsAmount)} goods + $${formatTusdc(quotedDeposit)} freight deposit). Click "+1,000 TUSDC" in the account menu or Wallets tab to mint test funds.`;
+      state.error = `Insufficient TUSDC balance ($${formatTusdc(availableBal)} available, $${formatTusdc(totalDeposit)} required). Use "Pay with M-Pesa" to fund and join via the ephemeral on-ramp.`;
       return;
     }
 
@@ -628,11 +654,14 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
   const ephSigner = getEphemeralSigner(ephemeralRecord);
   if (!ephSigner) return null;
 
+  const isMpesa = ephemeralRecord.fundingSource === 'mpesa';
   let sweepTx = null;
   let sweptTusdc = 0n;
   const bal = await getTokenBalance(ephemeralRecord.publicKey);
   if (bal > 0n) {
-    state.busyLabel = `Sweeping $${formatTusdc(bal)} TUSDC to main wallet…`;
+    state.busyLabel = isMpesa
+      ? `Sweeping $${formatTusdc(bal)} TUSDC to M-Pesa Ramp…`
+      : `Sweeping $${formatTusdc(bal)} TUSDC to main wallet…`;
     requestRender();
     const sweepRes = await transferTestUsdc(
       ephemeralRecord.publicKey,
@@ -643,7 +672,9 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
     sweepTx = sweepRes.hash;
     sweptTusdc = bal;
     pushTxLog({
-      action: `Swept $${formatTusdc(bal)} TUSDC from ephemeral wallet`,
+      action: isMpesa
+        ? `Swept $${formatTusdc(bal)} TUSDC to M-Pesa Ramp`
+        : `Swept $${formatTusdc(bal)} TUSDC from ephemeral wallet`,
       actor: ephemeralRecord.parentLabel,
       status: 'SUCCESS',
       hash: sweepTx,
@@ -653,7 +684,7 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
       direction: 'transfer',
       asset: 'TUSDC',
       amountDisplay: `⇄ $${formatTusdc(bal)}`,
-      label: 'Swept back to non-custodial',
+      label: isMpesa ? 'Swept to M-Pesa Ramp (B2C)' : 'Swept back to non-custodial',
       actor: ephemeralRecord.parentLabel,
       address: ephemeralRecord.publicKey,
       parentPublicKey: ephemeralRecord.parentPublicKey,
@@ -665,30 +696,310 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
   state.busyLabel = 'Merging & closing ephemeral wallet…';
   requestRender();
   const mergeRes = await mergeEphemeralAccount(ephemeralRecord.parentPublicKey, ephSigner);
+
+  let mpesaPayout = null;
+  if (isMpesa) {
+    mpesaPayout = createEmulatedB2cPayout({
+      phone: ephemeralRecord.mpesaPhone || DEFAULT_MPESA_PHONE,
+      amountStroops: sweptTusdc,
+      stashId: ephemeralRecord.stashId,
+      reason: sweptTusdc > 0n ? 'Savings / Refund' : 'Delivery Settled',
+      mergeTx: mergeRes.hash,
+    });
+    state.mpesaSmsToast = mpesaPayout;
+  }
+
   markEphemeralWalletSwept(ephemeralRecord.stashId, ephemeralRecord.parentPublicKey, {
     sweepTx,
     mergeTx: mergeRes.hash,
     sweptTusdc: sweptTusdc.toString(),
+    publicKey: ephemeralRecord.publicKey,
+    mpesaPayoutReceipt: mpesaPayout?.payoutReceipt || null,
+    mpesaPayoutKes: mpesaPayout?.amountKes ?? null,
+    mpesaPayoutSms: mpesaPayout?.smsText || null,
   });
   pushTxLog({
-    action: `Merged & closed ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)} (XLM reclaimed)`,
+    action: isMpesa
+      ? `Closed ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)} → M-Pesa B2C ${mpesaPayout?.payoutReceipt || ''}`
+      : `Merged & closed ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)} (XLM reclaimed)`,
     actor: ephemeralRecord.parentLabel,
     status: 'SUCCESS',
     hash: mergeRes.hash,
   });
   appendSpendingEvent({
-    walletType: 'non-custodial',
+    walletType: isMpesa ? 'ephemeral' : 'non-custodial',
     direction: 'in',
-    asset: 'XLM',
-    amountDisplay: '+XLM reclaimed',
-    label: 'Merged & closed ephemeral wallet',
+    asset: isMpesa ? 'KES' : 'XLM',
+    amountDisplay: isMpesa
+      ? mpesaPayout?.amountKes > 0
+        ? `+${formatKes(mpesaPayout.amountKes)}`
+        : 'Closed (0 XLM)'
+      : '+XLM reclaimed',
+    label: isMpesa
+      ? `M-Pesa B2C payout (${mpesaPayout?.payoutReceipt || 'emulated'}) · wallet merged`
+      : 'Merged & closed ephemeral wallet',
     actor: ephemeralRecord.parentLabel,
     address: ephemeralRecord.publicKey,
     parentPublicKey: ephemeralRecord.parentPublicKey,
     stashId: ephemeralRecord.stashId,
     hash: mergeRes.hash,
   });
-  return { sweepTx, mergeTx: mergeRes.hash, sweptTusdc };
+  return { sweepTx, mergeTx: mergeRes.hash, sweptTusdc, mpesaPayout };
+}
+
+export async function handleOpenMpesaModal() {
+  if (!state.stash || state.stash.status !== 'Pooling') {
+    state.error = 'Select a pooling Stash to join with M-Pesa.';
+    requestRender();
+    return;
+  }
+
+  let goodsAmount;
+  try {
+    goodsAmount = parseTusdc(state.joinForm.goodsAmountTusdc);
+    if (goodsAmount <= 0n) throw new Error('Order amount must be greater than $0.');
+  } catch (err) {
+    state.error = err.message || String(err);
+    requestRender();
+    return;
+  }
+
+  state.error = null;
+  let quotedDeposit = state.geo.quoteStroops;
+  if (quotedDeposit === null) {
+    state.busyLabel = 'Quoting freight deposit…';
+    requestRender();
+    try {
+      quotedDeposit = await quoteDeliveryDeposit(
+        state.stash.id,
+        state.geo.lat_e6,
+        state.geo.lon_e6
+      );
+      state.geo.quoteStroops = quotedDeposit;
+    } catch (err) {
+      state.error = err.message || String(err);
+      state.busyLabel = null;
+      requestRender();
+      return;
+    } finally {
+      state.busyLabel = null;
+    }
+  }
+
+  const stkRequest = createEmulatedStkRequest({
+    phone: state.mpesaModal.phone || DEFAULT_MPESA_PHONE,
+    stashId: state.stash.id,
+    goodsStroops: goodsAmount,
+    freightStroops: quotedDeposit,
+  });
+
+  state.mpesaModal = {
+    open: true,
+    step: 'prompt',
+    phone: stkRequest.phone,
+    pin: '1234',
+    registerPasskey: Boolean(state.joinForm.registerPasskey),
+    stkRequest,
+    progressStep: 0,
+    progressLabel: '',
+    ephemeralAddress: null,
+    createTx: null,
+    joinTx: null,
+    error: null,
+  };
+  requestRender();
+}
+
+export function handleCloseMpesaModal() {
+  if (state.mpesaModal.step === 'processing') return;
+  state.mpesaModal.open = false;
+  state.mpesaModal.error = null;
+  requestRender();
+}
+
+export function handleDismissMpesaSmsToast() {
+  state.mpesaSmsToast = null;
+  requestRender();
+}
+
+export async function handleConfirmMpesaJoin({
+  phone,
+  pin,
+  registerPasskey: shouldRegisterPasskey,
+}) {
+  if (!state.stash || state.stash.status !== 'Pooling') return;
+  const cleanPin = String(pin || '').trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    state.mpesaModal.error = 'Enter any 4-digit sandbox PIN (e.g. 1234).';
+    requestRender();
+    return;
+  }
+
+  const currentStk = state.mpesaModal.stkRequest;
+  if (!currentStk) return;
+
+  const stk = createEmulatedStkRequest({
+    phone: phone || currentStk.phone || DEFAULT_MPESA_PHONE,
+    stashId: state.stash.id,
+    goodsStroops: currentStk.goodsStroops,
+    freightStroops: currentStk.freightStroops,
+  });
+
+  state.error = null;
+  state.notice = null;
+  state.mpesaModal = {
+    ...state.mpesaModal,
+    step: 'processing',
+    phone: stk.phone,
+    pin: cleanPin,
+    registerPasskey: Boolean(shouldRegisterPasskey),
+    stkRequest: stk,
+    progressStep: 1,
+    progressLabel: `M-Pesa STK confirmed (${stk.receiptCode}) · preparing Testnet Ramp Sponsor…`,
+    error: null,
+  };
+  state.busyLabel = 'Processing M-Pesa ramp…';
+  requestRender();
+
+  try {
+    const { signer: rampSigner } = await ensureRampSponsorReady();
+
+    const ephemeralRecord = createEphemeralWalletRecord(
+      state.stash.id,
+      rampSigner.publicKey,
+      `M-Pesa ${stk.maskedPhone}`,
+      {
+        fundingSource: 'mpesa',
+        mpesaPhone: stk.phone,
+        mpesaMaskedPhone: stk.maskedPhone,
+        mpesaCheckoutId: stk.checkoutRequestId,
+        mpesaReceipt: stk.receiptCode,
+        mpesaPaidKes: stk.totalKes,
+      }
+    );
+    const ephSigner = getEphemeralSigner(ephemeralRecord);
+
+    state.mpesaModal.progressStep = 2;
+    state.mpesaModal.ephemeralAddress = ephemeralRecord.publicKey;
+    state.mpesaModal.progressLabel = `Spawning CAP-33 ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)}…`;
+    state.busyLabel = 'Creating ephemeral wallet (1/3)…';
+    requestRender();
+
+    const createRes = await createEphemeralAccount(
+      ephemeralRecord.publicKey,
+      '0.5',
+      rampSigner,
+      ephSigner
+    );
+    ephemeralRecord.createTx = createRes.hash;
+    state.mpesaModal.createTx = createRes.hash;
+    saveEphemeralWallet(ephemeralRecord);
+    pushTxLog({
+      action: `M-Pesa ${stk.receiptCode} (${formatKes(stk.totalKes)}) → spawned CAP-33 ephemeral ${shortAddr(ephemeralRecord.publicKey)}`,
+      actor: `M-Pesa ${stk.maskedPhone}`,
+      status: 'SUCCESS',
+      hash: createRes.hash,
+    });
+
+    state.mpesaModal.progressLabel = `Funding $${formatTusdc(stk.totalStroops)} TUSDC into ephemeral wallet…`;
+    state.busyLabel = 'Funding ephemeral wallet (2/3)…';
+    requestRender();
+
+    const mintRes = await mintTestUsdc(
+      ephemeralRecord.publicKey,
+      stk.totalStroops,
+      rampSigner
+    );
+    ephemeralRecord.fundTx = mintRes.hash;
+    saveEphemeralWallet(ephemeralRecord);
+    appendSpendingEvent({
+      walletType: 'ephemeral',
+      direction: 'in',
+      asset: 'KES',
+      amountDisplay: `${formatKes(stk.totalKes)} → $${formatTusdc(stk.totalStroops)}`,
+      label: `M-Pesa STK Push (${stk.receiptCode})`,
+      actor: `M-Pesa ${stk.maskedPhone}`,
+      address: ephemeralRecord.publicKey,
+      parentPublicKey: rampSigner.publicKey,
+      stashId: state.stash.id,
+      hash: mintRes.hash,
+    });
+
+    let passkeyPkBytes = null;
+    if (shouldRegisterPasskey) {
+      state.mpesaModal.progressLabel = 'Waiting for device Passkey…';
+      state.busyLabel = 'Waiting for Passkey…';
+      requestRender();
+      const pk = await registerPasskey({
+        stashId: state.stash.id,
+        buyerAddress: ephemeralRecord.publicKey,
+        displayName: `M-Pesa ${stk.maskedPhone}`,
+      });
+      passkeyPkBytes = pk.pubkey65Bytes;
+    }
+
+    const handoverSecret = generateHandoverSecret();
+    const handoverHashBytes = await computeHandoverHash(handoverSecret);
+
+    state.mpesaModal.progressStep = 3;
+    state.mpesaModal.progressLabel = `Joining Soroban Stash #${state.stash.id} via ephemeral wallet…`;
+    state.busyLabel = 'Joining Stash via ephemeral wallet (3/3)…';
+    requestRender();
+
+    const res = await joinAndFund(
+      {
+        stashId: state.stash.id,
+        buyer: ephemeralRecord.publicKey,
+        latE6: state.geo.lat_e6,
+        lonE6: state.geo.lon_e6,
+        goodsAmount: stk.goodsStroops,
+        passkeyPkBytes,
+        handoverHashBytes,
+      },
+      ephSigner
+    );
+    saveHandoverSecret(
+      state.stash.id,
+      ephemeralRecord.publicKey,
+      handoverSecret,
+      handoverHashBytes
+    );
+    state.mpesaModal.joinTx = res.hash;
+
+    pushTxLog({
+      action: `Joined Stash #${state.stash.id} via M-Pesa ephemeral ${shortAddr(ephemeralRecord.publicKey)}`,
+      actor: `M-Pesa ${stk.maskedPhone}`,
+      status: 'SUCCESS',
+      hash: res.hash,
+    });
+    appendSpendingEvent({
+      walletType: 'ephemeral',
+      direction: 'out',
+      asset: 'TUSDC',
+      amountDisplay: `-$${formatTusdc(stk.totalStroops)}`,
+      label: `Escrow deposit (M-Pesa ${stk.receiptCode})`,
+      actor: `M-Pesa ${stk.maskedPhone}`,
+      address: ephemeralRecord.publicKey,
+      parentPublicKey: rampSigner.publicKey,
+      stashId: state.stash.id,
+      hash: res.hash,
+    });
+
+    state.mpesaModal.step = 'done';
+    state.mpesaModal.progressLabel = `Joined Stash #${state.stash.id}! Ephemeral wallet will auto-sign & delete itself on settle.`;
+    state.notice =
+      res.status === 'Locked'
+        ? `M-Pesa ${stk.receiptCode} (${formatKes(stk.totalKes)}) joined & auto-locked Stash #${state.stash.id}! Savings are ready to claim.`
+        : `M-Pesa ${stk.receiptCode} (${formatKes(stk.totalKes)}) joined Stash #${state.stash.id} via ephemeral wallet ${shortAddr(ephemeralRecord.publicKey)}.`;
+
+    await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
+  } catch (err) {
+    state.mpesaModal.step = 'prompt';
+    state.mpesaModal.error = err.message || String(err);
+  } finally {
+    state.busyLabel = null;
+    requestRender();
+  }
 }
 
 async function maybeAutoSweepEphemeral(stashId, buyerAddress) {
@@ -703,10 +1014,13 @@ async function maybeAutoSweepEphemeral(stashId, buyerAddress) {
   return sweepAndMergeEphemeral(eph);
 }
 
-export async function handleManualSweepEphemeral(stashId) {
-  const activeSigner = getActiveSigner();
-  if (!activeSigner) return;
-  const eph = getEphemeralWallet(stashId, activeSigner.publicKey);
+export async function handleManualSweepEphemeral(stashId, ephemeralAddress = null) {
+  let eph = ephemeralAddress ? findEphemeralWalletByAddress(ephemeralAddress) : null;
+  if (!eph) {
+    const activeSigner = getActiveSigner();
+    if (!activeSigner) return;
+    eph = getEphemeralWallet(stashId, activeSigner.publicKey);
+  }
   if (!eph || eph.status !== 'active') return;
   state.error = null;
   state.busyLabel = 'Checking escrow settlement…';
@@ -722,7 +1036,11 @@ export async function handleManualSweepEphemeral(stashId) {
     }
     const res = await sweepAndMergeEphemeral(eph);
     if (res) {
-      state.notice = `Ephemeral wallet ${shortAddr(eph.publicKey)} swept${res.sweptTusdc > 0n ? ` ($${formatTusdc(res.sweptTusdc)} TUSDC)` : ''} & merged back to your main wallet.`;
+      if (eph.fundingSource === 'mpesa') {
+        state.notice = `Ephemeral wallet ${shortAddr(eph.publicKey)} closed (accountMerge) & M-Pesa B2C payout dispatched to ${eph.mpesaMaskedPhone || 'phone'}.`;
+      } else {
+        state.notice = `Ephemeral wallet ${shortAddr(eph.publicKey)} swept${res.sweptTusdc > 0n ? ` ($${formatTusdc(res.sweptTusdc)} TUSDC)` : ''} & merged back to your main wallet.`;
+      }
     }
     await Promise.all([loadStashData(stashId), refreshActiveBalance()]);
   } catch (err) {

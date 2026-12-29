@@ -4,6 +4,7 @@ import { inferRouteName } from './presets.js';
 import {
   SANDBOX_ROLES,
   findEphemeralWalletByAddress,
+  findMpesaEphemeralsForStash,
   getEphemeralSigner,
   getEphemeralWallet,
   getFreighterSigner,
@@ -11,6 +12,7 @@ import {
   loadEphemeralWallets,
   loadSandbox,
 } from './wallet.js';
+import { DEFAULT_MPESA_PHONE } from './mpesaRamp.js';
 
 export const MINT_AMOUNT_STROOPS = 1_000_000_000n; // $1,000 TUSDC (6 dec)
 export const BPS_DENOMINATOR = 10_000n;
@@ -58,6 +60,22 @@ export const state = {
     registerPasskey: false,
     useEphemeralWallet: true,
   },
+
+  mpesaModal: {
+    open: false,
+    step: 'prompt', // 'prompt' | 'processing' | 'done'
+    phone: DEFAULT_MPESA_PHONE,
+    pin: '1234',
+    registerPasskey: false,
+    stkRequest: null,
+    progressStep: 0, // 0..3
+    progressLabel: '',
+    ephemeralAddress: null,
+    createTx: null,
+    joinTx: null,
+    error: null,
+  },
+  mpesaSmsToast: null,
 
   loadingStash: false,
   busyLabel: null,
@@ -149,6 +167,9 @@ export function getKnownLabel(address) {
   }
   const eph = findEphemeralWalletByAddress(address);
   if (eph) {
+    if (eph.fundingSource === 'mpesa') {
+      return `M-Pesa ${eph.mpesaMaskedPhone || 'Buyer'} (ephemeral)`;
+    }
     return `${cleanLabel(eph.parentLabel, 'Buyer')} (ephemeral)`;
   }
   const smoke = CONFIG.smokeRun?.participants;
@@ -188,6 +209,17 @@ export function findBuyerLegForParent(stash, parentPublicKey) {
       (b) => b.buyer === parentPublicKey || (eph && b.buyer === eph.publicKey)
     ) || null
   );
+}
+
+export function findMpesaBuyerContextForStash(stash) {
+  if (!stash) return { leg: null, ephemeral: null };
+  const records = findMpesaEphemeralsForStash(stash.id);
+  for (const rec of records) {
+    const leg = stash.buyers.find((b) => b.buyer === rec.publicKey);
+    if (leg) return { leg, ephemeral: rec };
+  }
+  const activeUnjoined = records.find((r) => r.status === 'active');
+  return { leg: null, ephemeral: activeUnjoined || null };
 }
 
 export function resolveBuyerSigner(buyerAddress) {

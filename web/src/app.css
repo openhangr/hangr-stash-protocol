@@ -1579,3 +1579,376 @@ a {
   border-radius: 4px;
   background: #161614;
 }
+
+/* =========================================================
+   M-PESA EMULATED RAMP (STK MODAL + B2C SMS TOAST)
+   ========================================================= */
+.hc-btn-mpesa {
+  background: #0d9f6e;
+  color: #faf9f6;
+  border-color: #0b875d;
+  font-weight: 600;
+}
+
+.hc-btn-mpesa:hover:not(:disabled) {
+  background: #0a825a;
+}
+
+.wallet-tag.is-mpesa {
+  background: rgba(13, 159, 110, 0.14);
+  color: #08744f;
+  border-color: rgba(13, 159, 110, 0.35);
+}
+
+.wallet-mpesa-note {
+  font-family: var(--fp-mono);
+  font-size: 10.5px;
+  color: var(--fp-muted);
+  margin: 4px 0 6px;
+}
+
+.mpesa-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(20, 25, 22, 0.56);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.mpesa-sheet {
+  width: 100%;
+  max-width: 420px;
+  background: #faf9f6;
+  color: var(--fp-ink);
+  border: 1px solid var(--fp-rule-strong);
+  border-radius: 6px;
+  box-shadow: 0 22px 60px rgba(15, 20, 17, 0.28);
+  padding: 18px 20px;
+}
+
+.mpesa-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.mpesa-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mpesa-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #0d9f6e;
+  box-shadow: 0 0 0 4px rgba(13, 159, 110, 0.18);
+  flex-shrink: 0;
+}
+
+.mpesa-title {
+  font-weight: 650;
+  font-size: 14.5px;
+  line-height: 1.25;
+}
+
+.mpesa-sub {
+  font-family: var(--fp-mono);
+  font-size: 10px;
+  color: var(--fp-muted);
+  letter-spacing: 0.03em;
+  margin-top: 2px;
+}
+
+.mpesa-close {
+  background: transparent;
+  border: none;
+  color: var(--fp-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.mpesa-close:hover {
+  color: var(--fp-ink);
+}
+
+.mpesa-amount-card {
+  background: #f1eee7;
+  border: 1px solid var(--fp-rule);
+  border-radius: 4px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.mpesa-amount-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mpesa-amount-kes {
+  font-family: var(--fp-mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--fp-ink);
+}
+
+.mpesa-amount-usd {
+  font-family: var(--fp-mono);
+  font-size: 12px;
+  color: #0d9f6e;
+  font-weight: 600;
+}
+
+.mpesa-amount-breakdown,
+.mpesa-amount-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-family: var(--fp-mono);
+  font-size: 10.5px;
+  color: var(--fp-muted);
+  margin-top: 6px;
+}
+
+.mpesa-amount-meta {
+  padding-top: 6px;
+  border-top: 1px dashed var(--fp-rule);
+}
+
+.mpesa-error {
+  background: rgba(185, 28, 28, 0.08);
+  border: 1px solid rgba(185, 28, 28, 0.28);
+  color: var(--fp-danger);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+
+.mpesa-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.mpesa-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mpesa-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fp-muted);
+}
+
+.mpesa-field input {
+  width: 100%;
+  padding: 9px 11px;
+  font-family: var(--fp-mono);
+  font-size: 13.5px;
+  background: #ffffff;
+  border: 1px solid var(--fp-rule-strong);
+  border-radius: 4px;
+  color: var(--fp-ink);
+}
+
+.mpesa-field input:focus {
+  outline: none;
+  border-color: #0d9f6e;
+  box-shadow: 0 0 0 2px rgba(13, 159, 110, 0.16);
+}
+
+.mpesa-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fp-muted);
+  cursor: pointer;
+}
+
+.mpesa-ephemeral-note,
+.mpesa-done-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fp-muted);
+  background: rgba(13, 159, 110, 0.07);
+  border: 1px solid rgba(13, 159, 110, 0.22);
+  border-radius: 4px;
+  padding: 9px 11px;
+}
+
+.mpesa-ephemeral-note code {
+  font-family: var(--fp-mono);
+  font-size: 10.5px;
+}
+
+.mpesa-checkout-id {
+  font-family: var(--fp-mono);
+  font-size: 10px;
+  color: var(--fp-muted);
+  word-break: break-all;
+}
+
+.mpesa-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.mpesa-pay-btn {
+  background: #0d9f6e;
+  color: #ffffff;
+  border: 1px solid #0b875d;
+  border-radius: var(--fp-radius);
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mpesa-pay-btn:hover {
+  background: #0a825a;
+}
+
+.mpesa-lifecycle {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mpesa-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--fp-rule);
+  background: #ffffff;
+  opacity: 0.55;
+}
+
+.mpesa-step.is-active {
+  opacity: 1;
+  border-color: rgba(13, 159, 110, 0.45);
+  background: rgba(13, 159, 110, 0.05);
+}
+
+.mpesa-step.is-done {
+  opacity: 1;
+  border-color: rgba(13, 159, 110, 0.35);
+}
+
+.mpesa-step-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--fp-rule);
+  color: var(--fp-ink);
+  font-family: var(--fp-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mpesa-step.is-active .mpesa-step-num,
+.mpesa-step.is-done .mpesa-step-num {
+  background: #0d9f6e;
+  color: #ffffff;
+}
+
+.mpesa-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mpesa-step-sub {
+  font-family: var(--fp-mono);
+  font-size: 10.5px;
+  color: var(--fp-muted);
+  margin-top: 2px;
+}
+
+.mpesa-status-line {
+  font-family: var(--fp-mono);
+  font-size: 11px;
+  color: #0d9f6e;
+  text-align: center;
+  padding-top: 4px;
+}
+
+.mpesa-sms-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 95;
+  width: min(390px, calc(100vw - 32px));
+  background: #17231d;
+  color: #eef5f0;
+  border: 1px solid rgba(13, 159, 110, 0.55);
+  border-radius: 6px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.32);
+  padding: 13px 15px;
+}
+
+.mpesa-sms-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.mpesa-sms-badge {
+  font-family: var(--fp-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #34d399;
+  font-weight: 700;
+}
+
+.mpesa-sms-toast .mpesa-close {
+  color: rgba(238, 245, 240, 0.65);
+}
+
+.mpesa-sms-toast .mpesa-close:hover {
+  color: #ffffff;
+}
+
+.mpesa-sms-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #eef5f0;
+}
+
+.mpesa-sms-links {
+  margin-top: 8px;
+  font-family: var(--fp-mono);
+  font-size: 11px;
+}
+
+.mpesa-sms-links a {
+  color: #34d399;
+  text-decoration: underline;
+}

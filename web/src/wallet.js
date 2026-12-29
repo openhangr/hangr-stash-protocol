@@ -140,8 +140,10 @@ export function getFreighterSigner(publicKey) {
 
 // ---- Ephemeral Per-Stash Session Wallets ----
 
-function ephemeralKey(stashId, parentPublicKey) {
-  return `${Number(stashId)}:${parentPublicKey}`;
+function ephemeralKey(stashId, parentPublicKey, subKey = null) {
+  return subKey
+    ? `${Number(stashId)}:${parentPublicKey}:${subKey}`
+    : `${Number(stashId)}:${parentPublicKey}`;
 }
 
 export function loadEphemeralWallets() {
@@ -159,14 +161,29 @@ function saveEphemeralWalletsMap(map) {
   localStorage.setItem(EPHEMERAL_STORAGE_KEY, JSON.stringify(map));
 }
 
-export function createEphemeralWalletRecord(stashId, parentPublicKey, parentLabel) {
+export function createEphemeralWalletRecord(stashId, parentPublicKey, parentLabel, extra = {}) {
   const kp = Keypair.random();
+  const fundingSource = extra.fundingSource || 'wallet';
+  const subKey =
+    fundingSource === 'mpesa' && extra.mpesaPhone
+      ? `mpesa:${extra.mpesaPhone}:${kp.publicKey().slice(0, 6)}`
+      : null;
   return {
     stashId: Number(stashId),
     parentPublicKey,
     parentLabel: parentLabel || 'Buyer',
     publicKey: kp.publicKey(),
     secret: kp.secret(),
+    storageKey: ephemeralKey(stashId, parentPublicKey, subKey),
+    fundingSource,
+    mpesaPhone: extra.mpesaPhone || null,
+    mpesaMaskedPhone: extra.mpesaMaskedPhone || null,
+    mpesaCheckoutId: extra.mpesaCheckoutId || null,
+    mpesaReceipt: extra.mpesaReceipt || null,
+    mpesaPaidKes: extra.mpesaPaidKes ?? null,
+    mpesaPayoutReceipt: null,
+    mpesaPayoutKes: null,
+    mpesaPayoutSms: null,
     status: 'active',
     createdAt: Date.now(),
     createTx: null,
@@ -180,7 +197,8 @@ export function createEphemeralWalletRecord(stashId, parentPublicKey, parentLabe
 export function saveEphemeralWallet(record) {
   if (!record?.stashId || !record?.parentPublicKey) return;
   const map = loadEphemeralWallets();
-  map[ephemeralKey(record.stashId, record.parentPublicKey)] = record;
+  const key = record.storageKey || ephemeralKey(record.stashId, record.parentPublicKey);
+  map[key] = { ...record, storageKey: key };
   saveEphemeralWalletsMap(map);
 }
 
@@ -188,6 +206,15 @@ export function getEphemeralWallet(stashId, parentPublicKey) {
   if (!stashId || !parentPublicKey) return null;
   const map = loadEphemeralWallets();
   return map[ephemeralKey(stashId, parentPublicKey)] || null;
+}
+
+export function findMpesaEphemeralsForStash(stashId) {
+  if (!stashId) return [];
+  const target = Number(stashId);
+  const map = loadEphemeralWallets();
+  return Object.values(map)
+    .filter((rec) => rec && Number(rec.stashId) === target && rec.fundingSource === 'mpesa')
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 export function findEphemeralWalletByAddress(ephemeralPublicKey) {
@@ -204,11 +231,28 @@ export function findEphemeralWalletByAddress(ephemeralPublicKey) {
 export function markEphemeralWalletSwept(
   stashId,
   parentPublicKey,
-  { sweepTx = null, mergeTx = null, sweptTusdc = '0' } = {}
+  {
+    sweepTx = null,
+    mergeTx = null,
+    sweptTusdc = '0',
+    publicKey = null,
+    mpesaPayoutReceipt = null,
+    mpesaPayoutKes = null,
+    mpesaPayoutSms = null,
+  } = {}
 ) {
   const map = loadEphemeralWallets();
-  const key = ephemeralKey(stashId, parentPublicKey);
-  const existing = map[key];
+  let key = ephemeralKey(stashId, parentPublicKey);
+  let existing = map[key];
+  if ((!existing || (publicKey && existing.publicKey !== publicKey)) && publicKey) {
+    for (const [k, rec] of Object.entries(map)) {
+      if (rec?.publicKey === publicKey) {
+        key = k;
+        existing = rec;
+        break;
+      }
+    }
+  }
   if (!existing) return null;
   const updated = {
     ...existing,
@@ -216,6 +260,9 @@ export function markEphemeralWalletSwept(
     sweepTx: sweepTx || existing.sweepTx || null,
     mergeTx: mergeTx || existing.mergeTx || null,
     sweptTusdc: String(sweptTusdc ?? '0'),
+    mpesaPayoutReceipt: mpesaPayoutReceipt || existing.mpesaPayoutReceipt || null,
+    mpesaPayoutKes: mpesaPayoutKes ?? existing.mpesaPayoutKes ?? null,
+    mpesaPayoutSms: mpesaPayoutSms || existing.mpesaPayoutSms || null,
     sweptAt: Date.now(),
   };
   delete updated.secret;

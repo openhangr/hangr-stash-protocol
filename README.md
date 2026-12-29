@@ -33,7 +33,7 @@ Instead of building another capital-heavy centralized logistics intermediary, **
 
 1. **Make collective last-mile logistics economically viable in fragmented markets** by merging orders across geo-fenced buyer clusters (`CrossWard`, `CrossRegion`, `CrossCountry`) instead of subsidizing solo trips.
 2. **Eliminate custodial middlemen and settlement hold-ups** via a zero-admin Soroban contract where no party (not supplier, rider, distributor, nor Hangr) can hold or block funds.
-3. **Preserve buyer privacy and Web2-grade UX** through ephemeral per-stash session wallets (using Stellar reserve sponsorship + automatic `accountMerge`) and native WebAuthn P-256 biometric passkey attestations.
+3. **Zero crypto literacy or wallet maintenance required:** Even users who don't understand crypto never have to set up or maintain a persistent wallet—through mobile-money on/off-ramps (emulated M-Pesa / Daraja STK Push & B2C) paired with CAP-33 sponsored ephemeral session wallets, automatic `accountMerge`, and native WebAuthn P-256 biometric passkeys, the blockchain stays invisible while settlement stays trustless.
 4. **Scale to large buyer clusters at constant O(1) gas cost** so neighborhood, estate, and cross-border wholesale pools never hit on-chain storage or CPU ceilings.
 5. **Pair on-chain settlement with a spatial, conversational interface** (Hangr-style isometric neighborhood map + role-scoped Field Pad thread) so commerce feels local and familiar rather than like a DeFi dashboard.
 
@@ -64,10 +64,10 @@ Instead of building another capital-heavy centralized logistics intermediary, **
   - `attest_buyer_delivery` (wallet) and `attest_buyer_delivery_passkey` (native Soroban `secp256r1_verify` WebAuthn P-256 signature with replay-protected nonce) require pickup first, then **atomically release** both `goods_amount` → Supplier AND `actual_delivery_fee` → Rider + Distributor.
 - **Two-Phase Grace Window & Automatic Refunds:** Late deliveries remain attestable between `delivery_deadline` and `grace_deadline`; after `grace_deadline`, new attestations close (`DeliveryWindowClosed`) and unattested buyers recover their full goods + freight via `claim_refund` (`PartiallySettled` or `Cancelled`).
 
-### 2. Sponsored Ephemeral Session Wallets (`web/src/wallet.js`, `web/src/soroban.js`)
-- **Per-Stash Burner Accounts:** Buyers can join using an isolated ephemeral Stellar keypair generated per `(stash_id, parent_wallet)` so their main wallet address isn't exposed on every corridor.
-- **Stellar Reserve Sponsorship (CAP-33):** `createEphemeralAccount` bundles `beginSponsoringFutureReserves` + `createAccount(0.5 XLM)` + `endSponsoringFutureReserves` into a single classic transaction—so the parent sponsors the `1 XLM` base reserve and only sends `0.5 XLM` for Soroban tx fees.
-- **Silent Signing & Automatic Cleanup:** Subsequent actions (`claim_savings`, `attest_buyer_delivery`, `claim_refund`) sign automatically with the ephemeral key. Once a buyer's leg reaches a terminal state, the app automatically sweeps remaining TUSDC back to the parent wallet, runs `accountMerge` (revoking sponsorship and returning leftover XLM), and wipes the ephemeral secret from `localStorage`.
+### 2. Wallet-Less M-Pesa Ramp & Sponsored Ephemeral Session Wallets (`web/src/mpesaRamp.js`, `web/src/wallet.js`, `web/src/soroban.js`)
+- **No Persistent Wallet Required:** Even users who don't understand crypto can join directly via the emulated **M-Pesa Express (Daraja STK Push)** flow (`254708374149` default for global evaluators)—no wallet extension, seed phrase, or XLM management needed. Existing Stellar wallet users (Demo Roles or Varial/Freighter) can also join via per-stash burner accounts.
+- **Stellar Reserve Sponsorship (CAP-33):** `createEphemeralAccount` bundles `beginSponsoringFutureReserves` + `createAccount(0.5 XLM)` + `endSponsoringFutureReserves` into a single classic transaction—so the ramp/parent sponsors the `1 XLM` base reserve and only sends `0.5 XLM` for Soroban tx fees.
+- **Silent Signing & Automatic Cleanup:** Subsequent actions (`claim_savings`, `attest_buyer_delivery`, `claim_refund`) sign automatically with the ephemeral key. Once a buyer's leg reaches a terminal state, the app automatically sweeps remaining TUSDC back (triggering an emulated M-Pesa B2C payout receipt for mobile-money buyers), runs `accountMerge` (revoking sponsorship and deleting the temporary account with `0 XLM` left behind), and wipes the ephemeral secret from `localStorage`.
 
 ### 3. Hangr-Style Spatial UI & Role-Scoped Field Pad (`web/`)
 - **Landing Page (`/`):** Minimalist Hangr-inspired editorial landing page (`web/index.html`, `web/src/landing.css`) introducing the protocol and launching directly into `/app.html`.
@@ -193,7 +193,7 @@ hangr-stash-protocol/
 │       └── errors.js           # Human-readable mapping for all 32 StashError codes
 ├── deployments/testnet.json    # Deployed contract IDs & WASM hashes
 ├── errors.md                   # Complete 32-code contract error catalog
-└── DEMO_SCRIPT.md              # Hackathon demo walkthrough script
+└── OVERVIEW.md                 # Concise protocol overview & live verification guide
 ```
 
 ---
