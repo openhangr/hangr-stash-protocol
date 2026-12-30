@@ -8,22 +8,23 @@ export function renderRoomModal() {
 
   const myClientId = getClientId();
   const inRoom = Boolean(mp.roomCode);
+  const currentStashId = state.stash?.id || state.selectedStashId || 1;
   const inviteUrl = inRoom
-    ? `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(mp.roomCode)}`
+    ? `${window.location.origin}${window.location.pathname}?code=${encodeURIComponent(mp.roomCode)}`
     : '';
   const seatCount = Object.keys(mp.seats || {}).length;
 
   return `
-    <div class="mpesa-overlay" id="room-modal-overlay" role="dialog" aria-modal="true" aria-label="Multi-User Room">
+    <div class="mpesa-overlay" id="room-modal-overlay" role="dialog" aria-modal="true" aria-label="Share Stash">
       <div class="mpesa-sheet room-sheet">
         <div class="mpesa-head">
           <div class="mpesa-brand">
             <span class="mpesa-dot ${mp.serverConnected ? '' : 'is-offline'}"></span>
             <div>
-              <div class="mpesa-title">${inRoom ? `Multi-User Room · ${escapeHtml(mp.roomCode)}` : 'Multi-User Room & Live Sync'}</div>
+              <div class="mpesa-title">${inRoom ? `Stash #${escapeHtml(currentStashId)} · Code ${escapeHtml(mp.roomCode)}` : `Share or Join a Stash`}</div>
               <div class="mpesa-sub">${
                 mp.serverConnected
-                  ? 'Live Sync + Shared M-Pesa CAP-33 Relayer Active'
+                  ? 'Live Sync + Role Locking Active'
                   : 'Server offline · start with npm --prefix server start'
               }</div>
             </div>
@@ -50,7 +51,7 @@ export function renderRoomModal() {
                 <div class="room-invite-card">
                   <div class="room-invite-top">
                     <div>
-                      <div class="room-k">ROOM CODE</div>
+                      <div class="room-k">STASH #${escapeHtml(currentStashId)} SHARE CODE</div>
                       <div class="room-code mono">${escapeHtml(mp.roomCode)}</div>
                     </div>
                     <div class="room-invite-actions">
@@ -61,7 +62,7 @@ export function renderRoomModal() {
                   </div>
                   <div class="room-invite-url mono">${escapeHtml(inviteUrl)}</div>
                   <div class="room-invite-hint">
-                    Open this link on another laptop, phone, or incognito window. Each device claims its own role and syncs automatically on-chain. (${seatCount} seat${seatCount === 1 ? '' : 's'} active)
+                    Tell another player code <strong class="mono">${escapeHtml(mp.roomCode)}</strong> or share this link. They&apos;ll land directly on Stash #${escapeHtml(currentStashId)} and lock an open role. (${seatCount} seat${seatCount === 1 ? '' : 's'} active)
                   </div>
                 </div>
 
@@ -113,7 +114,7 @@ export function renderRoomModal() {
 
                 <div class="mpesa-actions" style="margin-top:14px;">
                   <button type="button" class="hc-btn" id="btn-leave-room" ${mp.busy ? 'disabled' : ''}>
-                    Leave Room
+                    Disconnect
                   </button>
                   <button type="button" class="hc-btn hc-btn-primary" id="btn-close-room-done" ${mp.busy ? 'disabled' : ''}>
                     Done
@@ -135,17 +136,17 @@ export function renderRoomModal() {
                   </label>
 
                   <div class="room-card-option">
-                    <div class="room-opt-title">Host a New Multi-User Room</div>
+                    <div class="room-opt-title">Share Stash #${escapeHtml(currentStashId)}</div>
                     <div class="room-opt-desc">
-                      Generates a shareable invite link so multiple laptops/phones can test Buyer 1, Buyer 2, Buyer 3, and Rider live across devices.
+                      Generates a 4-character share code for Stash #${escapeHtml(currentStashId)} so other devices can join directly and lock Buyer 1–3 or Rider seats.
                     </div>
                     <button type="button" class="hc-btn hc-btn-primary" id="btn-create-room" ${mp.busy ? 'disabled' : ''}>
-                      ${mp.busy ? 'Creating Room…' : 'Create Multi-User Room'}
+                      ${mp.busy ? 'Generating Code…' : `Generate Code for Stash #${escapeHtml(currentStashId)}`}
                     </button>
                   </div>
 
                   <form id="join-room-form" class="room-card-option">
-                    <div class="room-opt-title">Join an Existing Room</div>
+                    <div class="room-opt-title">Join a Stash by Code</div>
                     <div class="room-join-row">
                       <input
                         id="room-join-code"
@@ -153,13 +154,13 @@ export function renderRoomModal() {
                         maxlength="8"
                         class="mono"
                         value="${escapeHtml(mp.joinCodeInput || '')}"
-                        placeholder="Room code (e.g. HGR4)"
+                        placeholder="Share code (e.g. HGR4)"
                         autocomplete="off"
                         ${mp.busy ? 'disabled' : ''}
                         required
                       />
                       <button type="submit" class="hc-btn" ${mp.busy ? 'disabled' : ''}>
-                        ${mp.busy ? 'Joining…' : 'Join Room'}
+                        ${mp.busy ? 'Joining…' : 'Join Stash'}
                       </button>
                     </div>
                   </form>

@@ -203,6 +203,11 @@ export async function fetchServerRoom(code) {
   return data.room;
 }
 
+export async function fetchStashShareRoom(stashId) {
+  const data = await apiJson(`/api/stashes/${encodeURIComponent(stashId)}/share`);
+  return data.room || null;
+}
+
 export async function claimServerRoomRole(code, { roleId, displayName }) {
   const data = await apiJson(`/api/rooms/${encodeURIComponent(code)}/claim`, {
     method: 'POST',

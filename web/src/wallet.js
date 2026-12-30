@@ -8,6 +8,7 @@ import {
 import { CONFIG } from './config.js';
 
 const STORAGE_KEY = 'hangr_stash_sandbox_v1';
+const SOLO_BACKUP_KEY = 'hangr_stash_solo_backup_v1';
 const EPHEMERAL_STORAGE_KEY = 'hangr_stash_ephemeral_v1';
 const SPENDING_HISTORY_KEY = 'hangr_stash_spending_v1';
 const MAX_SPENDING_HISTORY = 150;
@@ -39,8 +40,34 @@ export function saveSandbox(data) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
+export function hasAllSandboxSecrets(sandbox) {
+  if (!sandbox?.actors) return false;
+  return SANDBOX_ROLES.every((r) => typeof sandbox.actors[r.id]?.secret === 'string' && sandbox.actors[r.id].secret.length > 0);
+}
+
+export function saveSoloSandboxBackup(sandbox) {
+  if (!hasAllSandboxSecrets(sandbox)) return;
+  try {
+    localStorage.setItem(SOLO_BACKUP_KEY, JSON.stringify(sandbox));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSoloSandboxBackup() {
+  try {
+    const raw = localStorage.getItem(SOLO_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return hasAllSandboxSecrets(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function clearSandbox() {
   localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(SOLO_BACKUP_KEY);
 }
 
 async function fundViaFriendbot(publicKey) {

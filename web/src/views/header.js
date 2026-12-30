@@ -53,13 +53,13 @@ export function renderHeader(activeSigner) {
           type="button"
           class="hdr-btn ${state.multiplayer?.roomCode ? 'hdr-btn-room-active' : ''}"
           id="btn-open-room-modal"
-          title="${state.multiplayer?.serverConnected ? 'Live sync connected — open Multi-User Room' : 'Multi-User Room & Live Sync'}"
+          title="${state.multiplayer?.serverConnected ? 'Live sync connected — share or join a Stash by code' : 'Share or join a Stash by code'}"
         >
           <span class="hdr-live-dot ${state.multiplayer?.serverConnected ? '' : 'is-offline'}"></span>
           <span>${
             state.multiplayer?.roomCode
-              ? `Room ${escapeHtml(state.multiplayer.roomCode)}`
-              : 'Multi-User'
+              ? `Code · ${escapeHtml(state.multiplayer.roomCode)}`
+              : 'Share / Join'
           }</span>
         </button>
         <button type="button" class="hdr-btn" id="btn-account-toggle">

@@ -56,9 +56,12 @@ import {
   getEphemeralSigner,
   getEphemeralWallet,
   getSandboxSigner,
+  hasAllSandboxSecrets,
+  loadSoloSandboxBackup,
   markEphemeralWalletSwept,
   saveEphemeralWallet,
   saveSandbox,
+  saveSoloSandboxBackup,
   setupSandboxActors,
 } from './wallet.js';
 import {
@@ -482,8 +485,52 @@ export async function handleCreateStashSubmit(formValues) {
     const res = await createStash(params, signer);
     pushTxLog({ action: `Created Stash #${res.stashId} (${tokenMeta.symbol})`, actor: signer.label, status: 'SUCCESS', hash: res.hash });
     state.activeTab = 'chat';
-    state.notice = `Stash #${res.stashId} (${tokenMeta.symbol}) is open. Click anywhere on the map to pick a drop-off spot and join.`;
     await loadStashData(res.stashId);
+
+    // Auto-assign a 4-character shareable code bound 1-to-1 to this Stash when server is connected
+    let shareCode = null;
+    if (isServerConnected()) {
+      const fullSandbox = hasAllSandboxSecrets(state.sandbox)
+        ? state.sandbox
+        : loadSoloSandboxBackup();
+      if (fullSandbox) {
+        try {
+          saveSoloSandboxBackup(fullSandbox);
+          const prevCode = state.multiplayer.roomCode;
+          if (prevCode) {
+            await releaseServerRoomRole(prevCode).catch(() => {});
+          }
+          const cleanName = state.multiplayer.displayName || getSavedDisplayName() || 'Host';
+          const preferredRole = state.sandbox?.activeRole || 'buyer1';
+          const created = await createServerRoom({
+            actors: fullSandbox.actors,
+            stashId: res.stashId,
+            displayName: cleanName,
+            preferredRole,
+          });
+          const activeRole = created.claimedRole || preferredRole;
+          state.sandbox = {
+            activeRole,
+            actors: created.room.actors,
+            roomCode: created.room.code,
+          };
+          saveSandbox(state.sandbox);
+          state.multiplayer.roomCode = created.room.code;
+          state.multiplayer.seats = created.room.seats || {};
+          state.multiplayer.isHost = Boolean(created.hostToken || getRoomHostToken(created.room.code));
+          state.multiplayer.ownedRole = activeRole;
+          setRoomUrlParam(created.room.code);
+          startLiveSyncForCurrentContext();
+          shareCode = created.room.code;
+        } catch {
+          // non-fatal: stash still works on-chain in solo mode
+        }
+      }
+    }
+
+    state.notice = shareCode
+      ? `Stash #${res.stashId} (${tokenMeta.symbol}) is live · Share code ${shareCode}. Click the map to pick a drop-off spot and join, or share code ${shareCode} with other players.`
+      : `Stash #${res.stashId} (${tokenMeta.symbol}) is open. Click anywhere on the map to pick a drop-off spot and join.`;
   } catch (err) {
     state.error = err.message || String(err);
   } finally {
@@ -1492,10 +1539,11 @@ export async function handleClaimRefund(buyerAddress) {
 function setRoomUrlParam(code) {
   try {
     const url = new URL(window.location.href);
+    url.searchParams.delete('room');
     if (code) {
-      url.searchParams.set('room', code);
+      url.searchParams.set('code', code);
     } else {
-      url.searchParams.delete('room');
+      url.searchParams.delete('code');
     }
     window.history.replaceState({}, '', url.toString());
   } catch {
@@ -1553,12 +1601,12 @@ export async function initServerAndLiveSync() {
 
   if (!health?.ok) return;
 
-  // Check if user opened a shared ?room=CODE invite link
+  // Check if user opened a shared ?code=CODE (or legacy ?room=CODE) invite link
   try {
     const params = new URLSearchParams(window.location.search);
-    const urlRoom = params.get('room');
-    if (urlRoom) {
-      await handleJoinRoom(urlRoom, state.multiplayer.displayName || 'Guest', { silent: true });
+    const urlCode = params.get('code') || params.get('room');
+    if (urlCode) {
+      await handleJoinRoom(urlCode, state.multiplayer.displayName || 'Guest', { silent: true });
       return;
     }
   } catch {
@@ -1594,13 +1642,18 @@ export async function handleCreateRoom(displayName) {
     if (!state.sandbox) {
       await handleSetupSandbox();
     }
-    if (!state.sandbox?.actors) {
-      throw new Error('Could not initialize Testnet accounts for this room.');
+    const fullSandbox = hasAllSandboxSecrets(state.sandbox)
+      ? state.sandbox
+      : loadSoloSandboxBackup();
+    if (!fullSandbox?.actors) {
+      throw new Error('Could not initialize Testnet accounts for this Stash.');
     }
-    const preferredRole = state.sandbox.activeRole || 'buyer1';
+    saveSoloSandboxBackup(fullSandbox);
+    const preferredRole = state.sandbox?.activeRole || 'buyer1';
+    const targetStashId = state.stash?.id || state.selectedStashId || 1;
     const created = await createServerRoom({
-      actors: state.sandbox.actors,
-      stashId: state.stash?.id || state.selectedStashId || 1,
+      actors: fullSandbox.actors,
+      stashId: targetStashId,
       displayName: cleanName,
       preferredRole,
     });
@@ -1618,7 +1671,7 @@ export async function handleCreateRoom(displayName) {
     state.multiplayer.serverConnected = true;
     setRoomUrlParam(created.room.code);
     startLiveSyncForCurrentContext();
-    state.notice = `Multiplayer Room ${created.room.code} is live! Share the invite link — each role locks to whoever claims it.`;
+    state.notice = `Stash #${targetStashId} share code is ${created.room.code}! Tell another player this code or share the link — each role locks to whoever claims it.`;
   } catch (err) {
     state.multiplayer.error = err.message || String(err);
   } finally {
@@ -1769,6 +1822,14 @@ export async function handleLeaveRoom() {
   state.multiplayer.isHost = false;
   state.multiplayer.ownedRole = null;
   state.multiplayer.modalOpen = false;
+  const backup = loadSoloSandboxBackup();
+  if (backup) {
+    state.sandbox = {
+      ...backup,
+      activeRole: state.sandbox?.activeRole || backup.activeRole || 'buyer1',
+    };
+    saveSandbox(state.sandbox);
+  }
   setRoomUrlParam(null);
   if (isServerConnected()) {
     startLiveSyncForCurrentContext();
