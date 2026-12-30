@@ -1443,8 +1443,69 @@ a {
     min-height: 520px;
   }
 
-  .hdr-tag {
+  .hdr-tag,
+  .hdr-divider {
     display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .app-header {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .hdr-left {
+    width: 100%;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .hdr-brand-word {
+    font-size: 21px;
+  }
+
+  .hdr-stash-picker {
+    flex: 1;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  .hdr-select {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 12px;
+    padding: 5px 22px 5px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hdr-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .hdr-right > .hdr-btn {
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .hdr-balance {
+    font-size: 11px;
+  }
+
+  .account-popover {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: 100%;
   }
 }
 
