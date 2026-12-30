@@ -63,53 +63,6 @@ import { renderChatTab } from './views/chatTab.js';
 import { renderCreateTab, renderStashesTab } from './views/stashesTab.js';
 import { renderWalletsTab } from './views/walletsTab.js';
 
-function renderEconomicsStrip(stash) {
-  if (!stash) return '';
-  const tokenMeta = getTokenMeta(stash.token);
-  const soloFee = stash.rider_base_fee;
-  if (!soloFee || soloFee <= 0n) return '';
-
-  // Determine actual or projected Core freight share
-  const coreBuyer = stash.buyers.find((b) => !b.in_outer_ring && b.actual_delivery_fee > 0n);
-  let pooledCoreFee;
-  let isProjected = false;
-  if (coreBuyer) {
-    pooledCoreFee = coreBuyer.actual_delivery_fee;
-  } else if (stash.total_weight > 0n) {
-    pooledCoreFee = (soloFee * 10_000n) / stash.total_weight;
-    isProjected = stash.status === 'Pooling';
-  } else {
-    const targetBuyers = BigInt(Math.max(1, stash.max_buyers || 1));
-    pooledCoreFee = soloFee / targetBuyers;
-    isProjected = true;
-  }
-
-  const savingsPct =
-    soloFee > 0n && pooledCoreFee < soloFee
-      ? Math.round(Number(((soloFee - pooledCoreFee) * 100n) / soloFee))
-      : 0;
-
-  return `
-    <div class="fp-econ-strip" aria-label="Live collective freight economics">
-      <div class="fp-econ-cell">
-        <span class="fp-econ-k">SOLO FREIGHT</span>
-        <span class="fp-econ-v">$${formatTusdc(soloFee, 2, tokenMeta.decimals)}</span>
-      </div>
-      <div class="fp-econ-cell">
-        <span class="fp-econ-k">${isProjected ? 'TARGET POOLED' : 'POOLED CORE'}</span>
-        <span class="fp-econ-v is-live">
-          $${formatTusdc(pooledCoreFee, 2, tokenMeta.decimals)}
-          ${savingsPct > 0 ? `<em class="fp-econ-badge">-${savingsPct}%</em>` : ''}
-        </span>
-      </div>
-      <div class="fp-econ-cell">
-        <span class="fp-econ-k">SOROBAN GAS</span>
-        <span class="fp-econ-v">~$0.008 <span class="fp-econ-sub">O(1) · ${escapeHtml(tokenMeta.symbol)}</span></span>
-      </div>
-    </div>
-  `;
-}
-
 function renderFieldPad(activeSigner) {
   const stash = state.stash;
   const statusKey = String(stash?.status || '').toLowerCase();
@@ -161,8 +114,6 @@ function renderFieldPad(activeSigner) {
           <span class="fp-now-value">${stash ? `Stash #${stash.id} · ${escapeHtml(routeName)}` : 'Loading…'}</span>
         </div>
       </div>
-
-      ${renderEconomicsStrip(stash)}
 
       <div class="fp-tabs" role="tablist">
         <button type="button" class="fp-tab ${state.activeTab === 'chat' ? 'is-active' : ''}" data-fp-tab="chat">
