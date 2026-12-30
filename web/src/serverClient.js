@@ -92,8 +92,22 @@ export function getServerSponsorPublicKey() {
   return serverSponsorPublicKey;
 }
 
+function getApiBase() {
+  try {
+    const p = window.location.pathname || '/';
+    const dir = p.endsWith('/') ? p : p.slice(0, p.lastIndexOf('/') + 1);
+    return dir.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+function apiUrl(path) {
+  return `${getApiBase()}${path}`;
+}
+
 async function apiJson(path, options = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
   });
@@ -108,7 +122,7 @@ export async function checkServerHealth() {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
-    const res = await fetch('/api/health', { signal: controller.signal });
+    const res = await fetch(apiUrl('/api/health'), { signal: controller.signal });
     clearTimeout(timer);
     if (!res.ok) {
       serverAvailable = false;
@@ -244,7 +258,7 @@ export async function releaseServerRoomRole(code, { roleId = null, asHost = fals
 export async function publishStashUpdate({ stashId, roomCode = null, action = 'updated', actor = null, txHash = null }) {
   if (!serverAvailable) return;
   try {
-    await fetch('/api/events/publish', {
+    await fetch(apiUrl('/api/events/publish'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -269,7 +283,7 @@ export function connectLiveSync({ roomCode = null, onStashUpdated, onRoomUpdated
   if (roomCode) params.set('room', roomCode);
   params.set('clientId', getClientId());
 
-  const es = new EventSource(`/api/events?${params.toString()}`);
+  const es = new EventSource(apiUrl(`/api/events?${params.toString()}`));
   eventSource = es;
 
   es.addEventListener('connected', () => {
