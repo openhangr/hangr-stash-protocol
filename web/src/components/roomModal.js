@@ -112,6 +112,26 @@ export function renderRoomModal() {
                   </div>
                 </div>
 
+                <form id="join-room-form" class="room-card-option" style="margin-top:12px;">
+                  <div class="room-opt-title">Switch to Another Stash by Code</div>
+                  <div class="room-join-row">
+                    <input
+                      id="room-join-code"
+                      type="text"
+                      maxlength="8"
+                      class="mono"
+                      value=""
+                      placeholder="Enter code (e.g. HGR4)"
+                      autocomplete="off"
+                      ${mp.busy ? 'disabled' : ''}
+                      required
+                    />
+                    <button type="submit" class="hc-btn" ${mp.busy ? 'disabled' : ''}>
+                      ${mp.busy ? 'Joining…' : 'Join'}
+                    </button>
+                  </div>
+                </form>
+
                 <div class="mpesa-actions" style="margin-top:14px;">
                   <button type="button" class="hc-btn" id="btn-leave-room" ${mp.busy ? 'disabled' : ''}>
                     Disconnect

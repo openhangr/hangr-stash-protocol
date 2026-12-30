@@ -1698,6 +1698,10 @@ export async function handleJoinRoom(rawCode, displayName, { silent = false } = 
   requestRender();
 
   try {
+    const prevCode = state.multiplayer.roomCode;
+    if (prevCode && prevCode !== code) {
+      await releaseServerRoomRole(prevCode).catch(() => {});
+    }
     const room = await fetchServerRoom(code);
     const clientId = getClientId();
     const hasToken = Boolean(getRoomClaimToken(room.code));
@@ -1710,7 +1714,7 @@ export async function handleJoinRoom(rawCode, displayName, { silent = false } = 
 
     if (!freeRole) {
       throw new Error(
-        `All 6 roles in Room ${room.code} are currently locked by other participants. Wait for a seat to open or ask the room host to unlock one.`
+        `All 6 roles in Stash ${room.code} are currently locked by other participants. Wait for a seat to open or ask the host to unlock one.`
       );
     }
 
@@ -1734,12 +1738,14 @@ export async function handleJoinRoom(rawCode, displayName, { silent = false } = 
     state.multiplayer.isHost = Boolean(getRoomHostToken(claimed.room.code));
     state.multiplayer.ownedRole = claimed.claimedRole || freeRole;
     state.multiplayer.serverConnected = true;
-    state.multiplayer.joinCodeInput = claimed.room.code;
+    state.multiplayer.joinCodeInput = '';
+    state.multiplayer.modalOpen = false;
+    state.activeTab = 'chat';
     setRoomUrlParam(claimed.room.code);
     startLiveSyncForCurrentContext();
 
     if (!silent) {
-      state.notice = `Joined Room ${claimed.room.code} as ${SANDBOX_ROLES.find((r) => r.id === freeRole)?.label || freeRole} (locked to your session).`;
+      state.notice = `Joined Stash #${claimed.room.stashId} (${claimed.room.code}) as ${SANDBOX_ROLES.find((r) => r.id === freeRole)?.label || freeRole} (locked to your session).`;
     }
     await Promise.all([
       loadStashData(claimed.room.stashId || state.selectedStashId || 1),

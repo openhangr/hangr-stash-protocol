@@ -26,12 +26,35 @@ export function renderStashesTab() {
     `);
   }
 
+  const mp = state.multiplayer || {};
+  const joinByCodeBar = mp.serverConnected
+    ? `
+      <form id="stashes-join-code-form" class="room-join-row" style="padding:10px 14px;border-bottom:1px solid var(--fp-rule);background:rgba(13,159,110,0.04);">
+        <input
+          id="stashes-join-code-input"
+          type="text"
+          maxlength="8"
+          class="mono"
+          value="${escapeHtml(mp.joinCodeInput || '')}"
+          placeholder="Enter Stash code (e.g. HGR4)"
+          autocomplete="off"
+          ${mp.busy ? 'disabled' : ''}
+          required
+        />
+        <button type="submit" class="hc-btn hc-btn-primary" ${mp.busy ? 'disabled' : ''}>
+          ${mp.busy ? 'Joining…' : 'Join by Code'}
+        </button>
+      </form>
+    `
+    : '';
+
   return `
     <div class="fp-scroll">
       <div class="fp-section-bar">
         <span>${state.stashCount} on-chain stashes</span>
         <button type="button" class="hc-btn" id="btn-open-create-list">+ New Stash</button>
       </div>
+      ${joinByCodeBar}
       <ul class="fp-list">
         ${rows.join('') || '<li class="fp-row"><div class="fp-row-sub">No stashes yet.</div></li>'}
       </ul>

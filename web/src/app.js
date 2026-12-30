@@ -241,6 +241,22 @@ function bindEvents() {
     });
   }
 
+  const stashesJoinInput = document.getElementById('stashes-join-code-input');
+  if (stashesJoinInput) {
+    stashesJoinInput.addEventListener('input', () => {
+      state.multiplayer.joinCodeInput = stashesJoinInput.value.toUpperCase();
+    });
+  }
+
+  const stashesJoinForm = document.getElementById('stashes-join-code-form');
+  if (stashesJoinForm) {
+    stashesJoinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = document.getElementById('stashes-join-code-input')?.value || state.multiplayer.joinCodeInput;
+      handleJoinRoom(code, state.multiplayer.displayName);
+    });
+  }
+
   const copyRoomLinkBtn = document.getElementById('btn-copy-room-link');
   if (copyRoomLinkBtn) {
     copyRoomLinkBtn.addEventListener('click', async () => {
