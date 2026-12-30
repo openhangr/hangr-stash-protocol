@@ -1,3 +1,4 @@
+import { CONFIG } from '../config.js';
 import { CORRIDOR_PRESETS } from '../presets.js';
 
 function escapeHtml(str) {
@@ -13,6 +14,7 @@ export function buildDefaultCreateForm(presetId = CORRIDOR_PRESETS[0].id, sandbo
   return {
     presetId: p.id,
     scope: p.scope,
+    token: CONFIG.tokenContractId,
     rider_base_fee_tusdc: p.rider_base_fee_tusdc,
     distributor_bps: p.distributor_bps,
     max_buyers: p.max_buyers,
@@ -88,13 +90,28 @@ export function renderCreateStashCard(form, options = {}) {
 
         <div class="form-grid-2">
           <label class="field">
+            <span>Settlement Asset</span>
+            <select name="token">
+              <option value="${CONFIG.tokenContractId}" ${(form.token || CONFIG.tokenContractId) === CONFIG.tokenContractId ? 'selected' : ''}>TUSDC (Testnet Faucet · 6 dec)</option>
+              <option value="${CONFIG.usdcSacContractId}" ${form.token === CONFIG.usdcSacContractId ? 'selected' : ''}>USDC (Circle Testnet SAC · 7 dec)</option>
+            </select>
+          </label>
+          <label class="field">
             <span>Distributor Share (%)</span>
             <input type="number" name="distributor_pct" min="0" max="100" value="${distPct}" required />
           </label>
+        </div>
+
+        <div class="form-grid-2">
           <label class="field">
             <span>Extended Zone Multiplier (e.g. 1.5x)</span>
             <input type="number" step="0.05" name="outer_mult" min="1" max="5" value="${outerMult}" required />
           </label>
+          <div class="field" style="justify-content:flex-end;">
+            <span class="muted" style="font-size:11.5px;line-height:1.35;">
+              Circle SAC uses Stellar&apos;s native USDC asset contract; TUSDC has 1-click Testnet minting.
+            </span>
+          </div>
         </div>
 
         <details style="margin-top:4px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface-subtle);">
@@ -180,6 +197,7 @@ export function readCreateFormValues(formEl, existingForm) {
   return {
     ...existingForm,
     scope: String(fd.get('scope') || 'CrossWard'),
+    token: String(fd.get('token') || existingForm.token || CONFIG.tokenContractId).trim(),
     rider_base_fee_tusdc: String(fd.get('rider_base_fee_tusdc') || '60').trim(),
     max_buyers: Number(fd.get('max_buyers') || 3),
     distributor_bps: Number.isFinite(distPct) ? Math.round(distPct * 100) : existingForm.distributor_bps,

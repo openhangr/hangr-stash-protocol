@@ -13,8 +13,31 @@ export const CONFIG = {
   tokenSymbol: deployment.contracts.test_usdc.symbol,
   tokenDecimals: deployment.contracts.test_usdc.decimals,
   tokenExplorerUrl: deployment.contracts.test_usdc.explorer_url,
+  usdcSacContractId: deployment.contracts.usdc_sac?.contract_id || 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA',
+  usdcSacSymbol: deployment.contracts.usdc_sac?.symbol || 'USDC',
+  usdcSacDecimals: deployment.contracts.usdc_sac?.decimals || 7,
+  usdcSacExplorerUrl: deployment.contracts.usdc_sac?.explorer_url || 'https://lab.stellar.org/r/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA',
   smokeRun: deployment.smoke_run_stash_1,
 };
+
+export function getTokenMeta(tokenContractId) {
+  if (tokenContractId && tokenContractId === CONFIG.usdcSacContractId) {
+    return {
+      contractId: CONFIG.usdcSacContractId,
+      symbol: CONFIG.usdcSacSymbol,
+      decimals: CONFIG.usdcSacDecimals,
+      explorerUrl: CONFIG.usdcSacExplorerUrl,
+      isSac: true,
+    };
+  }
+  return {
+    contractId: CONFIG.tokenContractId,
+    symbol: CONFIG.tokenSymbol,
+    decimals: CONFIG.tokenDecimals,
+    explorerUrl: CONFIG.tokenExplorerUrl,
+    isSac: false,
+  };
+}
 
 export function txExplorerUrl(hash) {
   return `https://lab.stellar.org/r/testnet/tx/${hash}`;

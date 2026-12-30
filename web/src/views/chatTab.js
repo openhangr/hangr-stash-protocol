@@ -19,6 +19,7 @@ import {
   findMpesaBuyerContextForStash,
   findSandboxRoleIdForAddress,
   friendlyStatus,
+  getEphemeralForParentInStash,
   getEphemeralSweepEligibility,
   getKnownLabel,
   getUnclaimedSavings,
@@ -465,7 +466,10 @@ function renderRiderStream(ctx) {
           } else if (b.refunded) {
             ctrl = `<span class="hc-tag is-danger">refunded</span>`;
           } else if (windowOpen && hasHandoverHash) {
-            ctrl = `<span class="hc-tag is-amber">scan / PIN</span>`;
+            const buyerRoleId = findSandboxRoleIdForAddress(b.buyer);
+            ctrl = buyerRoleId
+              ? `<button type="button" class="hc-btn" data-switch-role="${escapeHtml(buyerRoleId)}" ${busy ? 'disabled' : ''}>Read Code →</button>`
+              : `<span class="hc-tag is-amber">scan / PIN</span>`;
             handoverFormHtml = `
               <form class="hc-handover-form" data-claim-handover-form data-claim-handover-buyer="${escapeHtml(b.buyer)}">
                 <input
@@ -1012,8 +1016,32 @@ function renderComposer(stash, activeSigner) {
   const nowSec = Math.floor(Date.now() / 1000);
   const activePk = activeSigner.publicKey;
   const activeName = cleanLabel(activeSigner.label, 'You');
+  const activeSandboxRole = state.walletMode === 'sandbox' ? state.sandbox?.activeRole : null;
+  const isSandboxRiderRole = activeSandboxRole === 'rider';
+  const isSandboxOversightRole = activeSandboxRole === 'supplier' || activeSandboxRole === 'distributor';
+  const isAssignedRider = activePk === stash.rider;
+  const isAssignedOversight = activePk === stash.supplier || activePk === stash.distributor;
   const isOperatorOrRider =
-    activePk === stash.supplier || activePk === stash.distributor || activePk === stash.rider;
+    isAssignedOversight || isAssignedRider || isSandboxRiderRole || isSandboxOversightRole;
+
+  // If acting as Demo Rider/Supplier/Distributor on a Stash created by different keys (e.g. CLI seed)
+  if (
+    (isSandboxRiderRole && !isAssignedRider) ||
+    (isSandboxOversightRole && !isAssignedOversight)
+  ) {
+    return `
+      <div class="hc-composer">
+        <div class="hc-compose-row" style="justify-content:space-between;gap:8px;">
+          <span style="font-size:12px;color:var(--fp-muted);">
+            Stash #${stash.id} uses a different ${isSandboxRiderRole ? 'Rider' : 'Supplier/Hub'} keypair — create a new Stash for your demo accounts
+          </span>
+          <button type="button" class="hc-btn hc-btn-primary" id="btn-open-create-composer" ${busy ? 'disabled' : ''}>
+            + New Stash
+          </button>
+        </div>
+      </div>
+    `;
+  }
 
   if (stash.status === 'Pooling') {
     const alreadyJoined = Boolean(findBuyerLegForParent(stash, activePk));
@@ -1178,32 +1206,39 @@ function renderComposer(stash, activeSigner) {
     }
   }
 
-  // Step 4: Pickup confirmed — guide each buyer through delivery confirmation & savings
+  // Step 4: Pickup confirmed — guide bilateral Buyer PIN read -> Rider paste loop
   if (
     (stash.status === 'Locked' && stash.origin_handover_attested && windowOpen) ||
     stash.status === 'Completed' ||
     stash.status === 'PartiallySettled'
   ) {
-    // Check if the active buyer has an immediate pending action
+    // Active buyer view: if their delivery isn't settled yet, prioritize showing/copying their handover code & returning to Rider
     const myLeg = findBuyerLegForParent(stash, activePk);
     if (myLeg) {
-      const mySavings = getUnclaimedSavings(stash, myLeg);
-      if (mySavings > 0n) {
-        return `
-          <div class="hc-composer">
-            <div class="hc-compose-row" style="justify-content:space-between;">
-              <span style="font-size:12px;color:var(--fp-muted);">
-                ${escapeHtml(activeName)} · $${formatTusdc(mySavings)} freight savings ready
-              </span>
-              <button type="button" class="hc-btn hc-btn-live" data-claim-savings-buyer="${escapeHtml(myLeg.buyer)}" ${busy ? 'disabled' : ''}>
-                ${busy ? escapeHtml(state.busyLabel) : `Claim $${formatTusdc(mySavings)} Savings →`}
-              </button>
-            </div>
-          </div>
-        `;
-      }
       if (windowOpen && !myLeg.delivery_released && !myLeg.refunded) {
         if (!myLeg.delivered_attested) {
+          const storedHandover = myLeg.handover_hash
+            ? getStoredHandoverSecret(stash.id, myLeg.buyer)
+            : null;
+          if (storedHandover?.secret && riderRoleId) {
+            return `
+              <div class="hc-composer">
+                <div class="hc-compose-row" style="justify-content:space-between;gap:8px;">
+                  <span style="font-size:12px;color:var(--fp-muted);">
+                    Step 4 · Code <strong class="mono" style="color:var(--fp-ink);">${escapeHtml(storedHandover.secret)}</strong> — copy &amp; paste on Rider (${settledCount}/${totalBuyers} done)
+                  </span>
+                  <div style="display:flex;gap:6px;flex-shrink:0;">
+                    <button type="button" class="hc-btn" data-copy-handover-code="${escapeHtml(storedHandover.secret)}" ${busy ? 'disabled' : ''}>
+                      Copy Code
+                    </button>
+                    <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${escapeHtml(riderRoleId)}" ${busy ? 'disabled' : ''}>
+                      Back to Rider →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
           return `
             <div class="hc-composer">
               <div class="hc-compose-row" style="justify-content:space-between;">
@@ -1230,9 +1265,25 @@ function renderComposer(stash, activeSigner) {
           </div>
         `;
       }
+
+      const mySavings = getUnclaimedSavings(stash, myLeg);
+      if (mySavings > 0n) {
+        return `
+          <div class="hc-composer">
+            <div class="hc-compose-row" style="justify-content:space-between;">
+              <span style="font-size:12px;color:var(--fp-muted);">
+                ${escapeHtml(activeName)} · $${formatTusdc(mySavings)} freight savings ready
+              </span>
+              <button type="button" class="hc-btn hc-btn-live" data-claim-savings-buyer="${escapeHtml(myLeg.buyer)}" ${busy ? 'disabled' : ''}>
+                ${busy ? escapeHtml(state.busyLabel) : `Claim $${formatTusdc(mySavings)} Savings →`}
+              </button>
+            </div>
+          </div>
+        `;
+      }
     }
 
-    // Otherwise find the next buyer who still needs to confirm delivery or claim savings
+    // Rider or already-settled actor: guide to the next unsettled buyer to read their handover code
     const nextUnsettled = windowOpen
       ? stash.buyers.find((b) => !b.delivery_released && !b.refunded)
       : null;
@@ -1244,18 +1295,22 @@ function renderComposer(stash, activeSigner) {
       const nextName = cleanLabel(getKnownLabel(nextLeg.buyer), 'Buyer');
       const isSavingsOnly = !nextUnsettled && Boolean(nextSavingsLeg);
       if (nextRoleId) {
+        const promptText = isSavingsOnly
+          ? `${escapeHtml(nextName)} still has unclaimed freight savings`
+          : isRiderActive
+            ? `Step 4 · Get ${escapeHtml(nextName)}&apos;s code, then paste above (${settledCount}/${totalBuyers} done)`
+            : `Step 4 · Read ${escapeHtml(nextName)}&apos;s handover code for Rider (${settledCount}/${totalBuyers} done)`;
+        const btnLabel = isSavingsOnly
+          ? `Next: ${escapeHtml(nextName)} →`
+          : `Get ${escapeHtml(nextName)}&apos;s Code →`;
         return `
           <div class="hc-composer">
             <div class="hc-compose-row" style="justify-content:space-between;">
               <span style="font-size:12px;color:var(--fp-muted);">
-                ${
-                  isSavingsOnly
-                    ? `${escapeHtml(nextName)} still has unclaimed freight savings`
-                    : `Step 4 · ${escapeHtml(nextName)} to confirm delivery (${settledCount}/${totalBuyers} done)`
-                }
+                ${promptText}
               </span>
               <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${nextRoleId}" ${busy ? 'disabled' : ''}>
-                Next: ${escapeHtml(nextName)} →
+                ${btnLabel}
               </button>
             </div>
           </div>
@@ -1356,15 +1411,19 @@ export function renderChatTab(activeSigner) {
 
   const nowSec = Math.floor(Date.now() / 1000);
   const activePk = activeSigner?.publicKey || null;
+  const activeSandboxRole = state.walletMode === 'sandbox' ? state.sandbox?.activeRole : null;
   const isSupplier = Boolean(activePk && activePk === stash.supplier);
   const isDistributor = Boolean(activePk && activePk === stash.distributor);
   const isOversight = isSupplier || isDistributor;
   const isRider = Boolean(activePk && activePk === stash.rider);
+  const isUnassignedRider = activeSandboxRole === 'rider' && !isRider;
+  const isUnassignedOversight =
+    (activeSandboxRole === 'supplier' || activeSandboxRole === 'distributor') && !isOversight;
   const isUnderfunded = stash.total_delivery_deposited < stash.rider_base_fee;
 
-  const mpesaCtx = !isOversight && !isRider ? findMpesaBuyerContextForStash(stash) : { leg: null, ephemeral: null };
+  const mpesaCtx = !activePk && !isOversight && !isRider ? findMpesaBuyerContextForStash(stash) : { leg: null, ephemeral: null };
   const directBuyer = activePk ? findBuyerLegForParent(stash, activePk) : null;
-  const directEph = activePk ? getEphemeralWallet(stash.id, activePk) : null;
+  const directEph = activePk ? getEphemeralForParentInStash(stash.id, activePk) : null;
   const resolvedBuyer = directBuyer || mpesaCtx.leg || null;
   const resolvedEph = directBuyer ? directEph : mpesaCtx.ephemeral || directEph || null;
 
@@ -1399,11 +1458,48 @@ export function renderChatTab(activeSigner) {
     distBps: BigInt(stash.distributor_bps),
   };
 
-  const roleItems = isOversight
-    ? renderOversightStream(ctx)
-    : isRider
-      ? renderRiderStream(ctx)
-      : renderBuyerStream(ctx);
+  let roleItems;
+  if (isUnassignedRider || isUnassignedOversight) {
+    const roleTitle = isUnassignedRider
+      ? 'Rider'
+      : activeSandboxRole === 'supplier'
+        ? 'Supplier'
+        : 'Distributor';
+    const expectedAddr = isUnassignedRider
+      ? stash.rider
+      : activeSandboxRole === 'supplier'
+        ? stash.supplier
+        : stash.distributor;
+    roleItems = [
+      `
+        <div class="hc-item">
+          <div class="hc-meta">
+            <span class="hc-sender is-me">You (${escapeHtml(roleTitle)})</span>
+            <span class="hc-tag is-amber">different keypair</span>
+          </div>
+          <p class="hc-body">
+            Stash #${stash.id} is assigned to <strong>${escapeHtml(cleanLabel(getKnownLabel(expectedAddr), shortAddr(expectedAddr)))}</strong>
+            (<span class="mono">${escapeHtml(shortAddr(expectedAddr))}</span>), not your current demo ${escapeHtml(roleTitle)} account
+            (<span class="mono">${escapeHtml(shortAddr(activePk))}</span>).
+          </p>
+          <p class="hc-body" style="margin-top:6px;color:var(--fp-muted);">
+            On Soroban, only the Stash&apos;s assigned ${escapeHtml(roleTitle)} can sign ${isUnassignedRider ? 'Confirm Pickup & Verify Handover PINs' : 'oversight actions'}. Click <strong>+ New Stash</strong> to create a fresh Stash assigned to your demo accounts.
+          </p>
+          <div class="hc-actions">
+            <button type="button" class="hc-btn hc-btn-primary" id="btn-open-create-list" ${busy ? 'disabled' : ''}>
+              + New Stash
+            </button>
+          </div>
+        </div>
+      `,
+    ];
+  } else {
+    roleItems = isOversight
+      ? renderOversightStream(ctx)
+      : isRider
+        ? renderRiderStream(ctx)
+        : renderBuyerStream(ctx);
+  }
   const receiptItems = renderTxReceipts(activeSigner, isOversight || isRider);
 
   return `

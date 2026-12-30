@@ -1,8 +1,10 @@
 import './app.css';
+import { getTokenMeta } from './config.js';
 import { formatTusdc, parseTusdc } from './soroban.js';
 import { inferRouteName, offsetMetersToCoords } from './presets.js';
 import { buildDefaultCreateForm, readCreateFormValues } from './components/createStash.js';
 import { renderMpesaModal, renderMpesaSmsToast } from './components/mpesaModal.js';
+import { renderRoomModal } from './components/roomModal.js';
 import { tickTimelineCountdowns } from './components/timelineBar.js';
 import { formatKes, tusdcStroopsToKes } from './mpesaRamp.js';
 import { clearSpendingHistory, saveSandbox } from './wallet.js';
@@ -21,21 +23,28 @@ import {
   handleAttestOriginHandover,
   handleClaimDeliveryWithCode,
   handleClaimRefund,
+  handleClaimRoomRole,
   handleClaimSavings,
   handleCloseMpesaModal,
+  handleCloseRoomModal,
   handleConfirmMpesaJoin,
   handleConnectFreighter,
+  handleCreateRoom,
   handleCreateStashSubmit,
   handleDismissMpesaSmsToast,
   handleGeoPick,
+  handleJoinRoom,
   handleJoinStashSubmit,
+  handleLeaveRoom,
   handleLockStash,
   handleManualSweepEphemeral,
   handleMintTusdc,
   handleOpenMpesaModal,
+  handleOpenRoomModal,
   handleResetSandbox,
   handleReleaseBuyerDelivery,
   handleSetupSandbox,
+  initServerAndLiveSync,
   loadStashData,
   refreshActiveBalance,
   refreshWalletBalances,
@@ -53,6 +62,53 @@ import {
 import { renderChatTab } from './views/chatTab.js';
 import { renderCreateTab, renderStashesTab } from './views/stashesTab.js';
 import { renderWalletsTab } from './views/walletsTab.js';
+
+function renderEconomicsStrip(stash) {
+  if (!stash) return '';
+  const tokenMeta = getTokenMeta(stash.token);
+  const soloFee = stash.rider_base_fee;
+  if (!soloFee || soloFee <= 0n) return '';
+
+  // Determine actual or projected Core freight share
+  const coreBuyer = stash.buyers.find((b) => !b.in_outer_ring && b.actual_delivery_fee > 0n);
+  let pooledCoreFee;
+  let isProjected = false;
+  if (coreBuyer) {
+    pooledCoreFee = coreBuyer.actual_delivery_fee;
+  } else if (stash.total_weight > 0n) {
+    pooledCoreFee = (soloFee * 10_000n) / stash.total_weight;
+    isProjected = stash.status === 'Pooling';
+  } else {
+    const targetBuyers = BigInt(Math.max(1, stash.max_buyers || 1));
+    pooledCoreFee = soloFee / targetBuyers;
+    isProjected = true;
+  }
+
+  const savingsPct =
+    soloFee > 0n && pooledCoreFee < soloFee
+      ? Math.round(Number(((soloFee - pooledCoreFee) * 100n) / soloFee))
+      : 0;
+
+  return `
+    <div class="fp-econ-strip" aria-label="Live collective freight economics">
+      <div class="fp-econ-cell">
+        <span class="fp-econ-k">SOLO FREIGHT</span>
+        <span class="fp-econ-v">$${formatTusdc(soloFee, 2, tokenMeta.decimals)}</span>
+      </div>
+      <div class="fp-econ-cell">
+        <span class="fp-econ-k">${isProjected ? 'TARGET POOLED' : 'POOLED CORE'}</span>
+        <span class="fp-econ-v is-live">
+          $${formatTusdc(pooledCoreFee, 2, tokenMeta.decimals)}
+          ${savingsPct > 0 ? `<em class="fp-econ-badge">-${savingsPct}%</em>` : ''}
+        </span>
+      </div>
+      <div class="fp-econ-cell">
+        <span class="fp-econ-k">SOROBAN GAS</span>
+        <span class="fp-econ-v">~$0.008 <span class="fp-econ-sub">O(1) · ${escapeHtml(tokenMeta.symbol)}</span></span>
+      </div>
+    </div>
+  `;
+}
 
 function renderFieldPad(activeSigner) {
   const stash = state.stash;
@@ -106,6 +162,8 @@ function renderFieldPad(activeSigner) {
         </div>
       </div>
 
+      ${renderEconomicsStrip(stash)}
+
       <div class="fp-tabs" role="tablist">
         <button type="button" class="fp-tab ${state.activeTab === 'chat' ? 'is-active' : ''}" data-fp-tab="chat">
           Chat
@@ -137,6 +195,7 @@ function render() {
         ${renderFieldPad(activeSigner)}
       </main>
       ${renderMpesaModal()}
+      ${renderRoomModal()}
       ${renderMpesaSmsToast()}
     </div>
   `;
@@ -175,6 +234,86 @@ function bindEvents() {
       state.activeTab = 'chat';
       render();
     });
+  }
+
+  // Multi-user room modal controls
+  const openRoomBtn = document.getElementById('btn-open-room-modal');
+  if (openRoomBtn) {
+    openRoomBtn.addEventListener('click', handleOpenRoomModal);
+  }
+
+  ['btn-close-room-modal', 'btn-close-room-done'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', handleCloseRoomModal);
+  });
+
+  const roomOverlay = document.getElementById('room-modal-overlay');
+  if (roomOverlay) {
+    roomOverlay.addEventListener('click', (e) => {
+      if (e.target === roomOverlay) handleCloseRoomModal();
+    });
+  }
+
+  const roomNameInput = document.getElementById('room-display-name');
+  if (roomNameInput) {
+    roomNameInput.addEventListener('input', () => {
+      state.multiplayer.displayName = roomNameInput.value;
+    });
+  }
+
+  const roomCodeInput = document.getElementById('room-join-code');
+  if (roomCodeInput) {
+    roomCodeInput.addEventListener('input', () => {
+      state.multiplayer.joinCodeInput = roomCodeInput.value.toUpperCase();
+    });
+  }
+
+  const createRoomBtn = document.getElementById('btn-create-room');
+  if (createRoomBtn) {
+    createRoomBtn.addEventListener('click', () => {
+      const name = document.getElementById('room-display-name')?.value || state.multiplayer.displayName;
+      handleCreateRoom(name);
+    });
+  }
+
+  const joinRoomForm = document.getElementById('join-room-form');
+  if (joinRoomForm) {
+    joinRoomForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = document.getElementById('room-join-code')?.value || state.multiplayer.joinCodeInput;
+      const name = document.getElementById('room-display-name')?.value || state.multiplayer.displayName;
+      handleJoinRoom(code, name);
+    });
+  }
+
+  const copyRoomLinkBtn = document.getElementById('btn-copy-room-link');
+  if (copyRoomLinkBtn) {
+    copyRoomLinkBtn.addEventListener('click', async () => {
+      const url = copyRoomLinkBtn.dataset.roomInviteUrl;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        copyRoomLinkBtn.textContent = 'Copied Link ✓';
+        setTimeout(() => {
+          if (copyRoomLinkBtn.isConnected) copyRoomLinkBtn.textContent = 'Copy Invite Link';
+        }, 1600);
+      } catch {
+        // ignore clipboard error
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-claim-room-role]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const roleId = btn.dataset.claimRoomRole;
+      const force = btn.dataset.claimRoomForce === '1';
+      handleClaimRoomRole(roleId, force);
+    });
+  });
+
+  const leaveRoomBtn = document.getElementById('btn-leave-room');
+  if (leaveRoomBtn) {
+    leaveRoomBtn.addEventListener('click', handleLeaveRoom);
   }
 
   // Account popover toggle
@@ -415,6 +554,22 @@ function bindEvents() {
     if (el) el.addEventListener('click', handleCloseMpesaModal);
   });
 
+  document.querySelectorAll('[data-mpesa-next-role]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextRole = btn.dataset.mpesaNextRole;
+      state.mpesaModal.open = false;
+      state.mpesaModal.error = null;
+      if (nextRole && state.sandbox?.actors?.[nextRole]) {
+        state.sandbox.activeRole = nextRole;
+        saveSandbox(state.sandbox);
+        state.showAccountMenu = false;
+        state.activeBalance = null;
+      }
+      render();
+      refreshActiveBalance();
+    });
+  });
+
   const mpesaOverlay = document.getElementById('mpesa-modal-overlay');
   if (mpesaOverlay) {
     mpesaOverlay.addEventListener('click', (e) => {
@@ -634,3 +789,4 @@ if (new URLSearchParams(window.location.search).get('reset') === '1') {
 render();
 loadStashData(1);
 refreshActiveBalance();
+initServerAndLiveSync();

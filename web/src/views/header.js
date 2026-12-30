@@ -48,9 +48,19 @@ export function renderHeader(activeSigner) {
       </div>
 
       <div class="hdr-right">
-        <span class="mono" style="font-size:11px;color:var(--fp-muted);display:inline-flex;align-items:center;gap:6px;">
-          <span class="hdr-live-dot"></span>Testnet
-        </span>
+        <button
+          type="button"
+          class="hdr-btn ${state.multiplayer?.roomCode ? 'hdr-btn-room-active' : ''}"
+          id="btn-open-room-modal"
+          title="${state.multiplayer?.serverConnected ? 'Live sync connected — open Multi-User Room' : 'Multi-User Room & Live Sync'}"
+        >
+          <span class="hdr-live-dot ${state.multiplayer?.serverConnected ? '' : 'is-offline'}"></span>
+          <span>${
+            state.multiplayer?.roomCode
+              ? `Room ${escapeHtml(state.multiplayer.roomCode)}`
+              : 'Multi-User'
+          }</span>
+        </button>
         <button type="button" class="hdr-btn" id="btn-account-toggle">
           <span>${escapeHtml(acctLabel)}</span>
           ${balHtml}

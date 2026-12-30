@@ -1,0 +1,243 @@
+// Lightweight client for the Hangr Stash multi-user server (/api/*).
+// Gracefully degrades to local-only mode if the backend is not running.
+
+const CLIENT_ID_KEY = 'hangr_stash_client_id_v1';
+const DISPLAY_NAME_KEY = 'hangr_stash_display_name_v1';
+
+let serverAvailable = false;
+let serverSponsorPublicKey = null;
+let eventSource = null;
+
+export function getClientId() {
+  try {
+    let id = sessionStorage.getItem(CLIENT_ID_KEY);
+    if (!id) {
+      id = `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem(CLIENT_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return `cli_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function getSavedDisplayName() {
+  try {
+    return localStorage.getItem(DISPLAY_NAME_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveDisplayName(name) {
+  try {
+    localStorage.setItem(DISPLAY_NAME_KEY, String(name || '').trim().slice(0, 32));
+  } catch {
+    // ignore
+  }
+}
+
+export function isServerConnected() {
+  return serverAvailable;
+}
+
+export function getServerSponsorPublicKey() {
+  return serverSponsorPublicKey;
+}
+
+async function apiJson(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Server error (${res.status})`);
+  }
+  return data;
+}
+
+export async function checkServerHealth() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch('/api/health', { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) {
+      serverAvailable = false;
+      return null;
+    }
+    const data = await res.json();
+    serverAvailable = Boolean(data?.ok);
+    serverSponsorPublicKey = data?.sponsorPublicKey || null;
+    return data;
+  } catch {
+    serverAvailable = false;
+    return null;
+  }
+}
+
+// ---- Shared CAP-33 Sponsor Relayer ----
+
+export async function getServerSponsorSigner() {
+  const status = await apiJson('/api/sponsor/status');
+  if (!status?.publicKey) {
+    throw new Error('Server sponsor did not return a public key.');
+  }
+  serverAvailable = true;
+  serverSponsorPublicKey = status.publicKey;
+  return {
+    publicKey: status.publicKey,
+    label: 'M-Pesa Ramp Sponsor (Server)',
+    mode: 'server-sponsor',
+    async signXdr(xdr) {
+      const res = await apiJson('/api/sponsor/sign', {
+        method: 'POST',
+        body: JSON.stringify({ xdr }),
+      });
+      return res.signedXdr;
+    },
+  };
+}
+
+export async function requestServerMpesaStk({ phone, stashId, goodsStroops, freightStroops }) {
+  const data = await apiJson('/api/mpesa/stk', {
+    method: 'POST',
+    body: JSON.stringify({
+      phone,
+      stashId,
+      goodsStroops: String(goodsStroops),
+      freightStroops: String(freightStroops),
+    }),
+  });
+  return {
+    ...data,
+    goodsStroops: BigInt(data.goodsStroops),
+    freightStroops: BigInt(data.freightStroops),
+    totalStroops: BigInt(data.totalStroops),
+  };
+}
+
+export async function requestServerMpesaB2c({ phone, amountStroops, stashId, reason, mergeTx }) {
+  return apiJson('/api/mpesa/b2c', {
+    method: 'POST',
+    body: JSON.stringify({
+      phone,
+      amountStroops: String(amountStroops || '0'),
+      stashId,
+      reason,
+      mergeTx,
+    }),
+  });
+}
+
+// ---- Multi-User Role Rooms ----
+
+export async function createServerRoom({ actors, stashId, displayName, preferredRole }) {
+  const data = await apiJson('/api/rooms', {
+    method: 'POST',
+    body: JSON.stringify({
+      actors,
+      stashId,
+      clientId: getClientId(),
+      displayName: displayName || getSavedDisplayName() || 'Host',
+      preferredRole,
+    }),
+  });
+  return data.room;
+}
+
+export async function fetchServerRoom(code) {
+  const data = await apiJson(`/api/rooms/${encodeURIComponent(code)}`);
+  return data.room;
+}
+
+export async function claimServerRoomRole(code, { roleId, displayName, force = false }) {
+  const data = await apiJson(`/api/rooms/${encodeURIComponent(code)}/claim`, {
+    method: 'POST',
+    body: JSON.stringify({
+      roleId,
+      clientId: getClientId(),
+      displayName: displayName || getSavedDisplayName() || 'Player',
+      force,
+    }),
+  });
+  return data.room;
+}
+
+export async function releaseServerRoomRole(code) {
+  return apiJson(`/api/rooms/${encodeURIComponent(code)}/release`, {
+    method: 'POST',
+    body: JSON.stringify({ clientId: getClientId() }),
+  });
+}
+
+// ---- Live Cross-Device Sync (SSE) ----
+
+export async function publishStashUpdate({ stashId, roomCode = null, action = 'updated', actor = null, txHash = null }) {
+  if (!serverAvailable) return;
+  try {
+    await fetch('/api/events/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stashId,
+        roomCode,
+        action,
+        actor,
+        txHash,
+        clientId: getClientId(),
+      }),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export function connectLiveSync({ roomCode = null, onStashUpdated, onRoomUpdated, onConnectionChange } = {}) {
+  disconnectLiveSync();
+  if (typeof EventSource === 'undefined') return;
+
+  const params = new URLSearchParams();
+  if (roomCode) params.set('room', roomCode);
+  params.set('clientId', getClientId());
+
+  const es = new EventSource(`/api/events?${params.toString()}`);
+  eventSource = es;
+
+  es.addEventListener('connected', () => {
+    serverAvailable = true;
+    onConnectionChange?.(true);
+  });
+
+  es.addEventListener('stash_updated', (ev) => {
+    try {
+      const payload = JSON.parse(ev.data);
+      // Ignore our own broadcast since our client already refreshed
+      if (payload.clientId && payload.clientId === getClientId()) return;
+      onStashUpdated?.(payload);
+    } catch {
+      // ignore
+    }
+  });
+
+  es.addEventListener('room_updated', (ev) => {
+    try {
+      const payload = JSON.parse(ev.data);
+      onRoomUpdated?.(payload);
+    } catch {
+      // ignore
+    }
+  });
+
+  es.onerror = () => {
+    onConnectionChange?.(false);
+  };
+}
+
+export function disconnectLiveSync() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+}

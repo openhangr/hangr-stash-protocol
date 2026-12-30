@@ -17,17 +17,17 @@ Meanwhile, informal community group-buying already happens over chat apps, but r
 ## How It Works
 
 1. **Dynamic Corridor Clustering (Geo-Fenced Stashes)**  
-   A Supplier opens a corridor Stash (`CrossWard`, `CrossRegion`, or `CrossCountry`) with an on-chain destination geo-fence (**Core 1.0×** ring and **Outer 1.5×** ring, verified on-chain via fixed-point Haversine distance). Nearby buyers whose drop-off pins fall along the route coalesce into the same Stash; off-corridor pins are rejected on-chain (`OutsideGeoFence`).
+   A Supplier opens a corridor Stash (`CrossWard`, `CrossRegion`, or `CrossCountry`, enforced via `supplier.require_auth()`) with an on-chain destination geo-fence (**Core 1.0×** ring and **Outer 1.5×** ring, verified on-chain via pure-integer cosine-scaled planar distance). Nearby buyers whose drop-off pins fall along the route coalesce into the same Stash; off-corridor pins are rejected on-chain (`OutsideGeoFence`).
 
 2. **Dynamic Freight Deposit Curve & O(1) Settlement**  
    Early buyers deposit enough to guarantee the rider’s base fee (`100% → 75% → 60% → … → 33.34%` floor). As more neighbors join, each buyer’s finalized freight share drops. When the Stash locks, per-buyer shares and remainder dust are computed in **strictly O(1) time (zero loops)**—scaling cleanly to 60+ buyers per Stash—and early buyers immediately reclaim their freight savings via `claim_savings()`.
 
 3. **Zero-Custody Two-Stage Progressive Release**
    - **Stage 1 (Pickup Confirmation):** The Rider confirms pickup from the Supplier (`attest_origin_handover`). **Zero funds are released at pickup**—neither the rider nor any intermediary can hold back cash.
-   - **Stage 2 (Per-Doorstep Receive & Pay):** Once pickup is confirmed, each buyer independently confirms doorstep receipt via their Stellar wallet or **native Soroban WebAuthn P-256 passkey** (`secp256r1_verify`). Confirmation atomically releases **that buyer’s goods payment to the Supplier** and **their freight share split between Rider (75%) and Distributor (25%)**. One buyer never blocks another.
+   - **Stage 2 (Per-Doorstep Receive & Pay):** Once pickup is confirmed, each buyer's delivery leg settles independently via **Bilateral Hashlock QR/PIN Handover** (`claim_delivery_with_code` — buyer reveals QR/PIN on parcel inspection, rider scans for ~5s atomic finality), Stellar wallet (`attest_buyer_delivery`), or **native Soroban WebAuthn P-256 passkey** (`secp256r1_verify`). Confirmation atomically releases **that buyer’s goods payment to the Supplier** and **their freight share split between Rider (75%) and Distributor (25%)**. One buyer never blocks another.
 
-4. **Wallet-Less UX via CAP-33 Sponsored Ephemeral Session Wallets & Mobile Money On/Off-Ramp**  
-   Even users who don’t understand crypto never have to set up, fund, or maintain a persistent wallet. Buyers can pay directly through an emulated **M-Pesa (Daraja) mobile-money on-ramp** (or from an existing Stellar wallet): the protocol spawns a disposable per-stash Stellar account whose base reserve is **sponsored via CAP-33 (`beginSponsoringFutureReserves`)** and funded with `0.5 XLM` for fees. The ephemeral wallet auto-signs savings claims and delivery confirmations, then sweeps remaining `TUSDC` back to M-Pesa (B2C payout) or the buyer’s non-custodial wallet and permanently closes itself via `accountMerge`—reclaiming all XLM automatically with `0 XLM` left behind.
+4. **Wallet-Less UX via CAP-33 + Fee-Bump 0-XLM Ephemeral Wallets & Mobile Money On/Off-Ramp**  
+   Even users who don’t understand crypto never have to set up, fund, or maintain a persistent wallet. Buyers can pay directly through an emulated **M-Pesa (Daraja) mobile-money on-ramp** (structured with a swappable SEP-24/Daraja adapter) or from an existing Stellar wallet: the protocol spawns a disposable per-stash Stellar account whose base reserve is **sponsored via CAP-33 (`beginSponsoringFutureReserves`)** with `0 XLM` starting balance, and wraps its Soroban & `accountMerge` transactions in **Stellar Fee-Bump Transactions** paid by the Ramp Sponsor. The ephemeral wallet auto-signs savings claims and delivery confirmations, sweeps remaining tokens back to M-Pesa (B2C payout) or the buyer’s non-custodial wallet, and permanently closes itself via `accountMerge` with `0 XLM` left behind.
 
 5. **Two-Phase Grace Window & Self-Service Refunds**  
    If a delivery runs late, a configurable grace window keeps valid doorstep attestations open without race-condition clawbacks. Once `grace_deadline` passes, attestations close (`DeliveryWindowClosed`) and any unsettled buyer leg unlocks permissionless `claim_refund()`.
@@ -46,16 +46,18 @@ Meanwhile, informal community group-buying already happens over chat apps, but r
 
 ## Tech Stack
 
-- **Smart Contracts:** Rust (`#![no_std]`), `soroban-sdk` (modularized into `lib.rs`, `pricing.rs`, `geo.rs`, `passkey.rs`, `storage.rs`, `types.rs`, `errors.rs`), `test_usdc` SEP-41 token contract.
-- **Stellar Primitives:** Soroban RPC, Horizon API, CAP-33 Sponsored Reserves (`beginSponsoringFutureReserves` / `endSponsoringFutureReserves`), `accountMerge`, native `secp256r1_verify` (WebAuthn P-256).
-- **Frontend:** Vanilla ES Modules + Vite (zero framework bloat), `@stellar/stellar-sdk`, `@stellar/freighter-api` (Varial / Freighter support), WebAuthn API.
-- **Deployment & CI:** GitHub Actions → GitHub Pages, Stellar Testnet.
+- **Smart Contracts:** Rust (`#![no_std]`), `soroban-sdk` (modularized into `lib.rs`, `events.rs`, `pricing.rs`, `geo.rs`, `passkey.rs`, `storage.rs`, `types.rs`, `errors.rs`), typed `#[contractevent]` telemetry, automatic persistent/instance TTL extension (`extend_ttl`), `test_usdc` SEP-41 faucet token + Circle official Testnet `USDC` SAC support.
+- **Stellar Primitives:** Soroban RPC, Horizon API, CAP-33 Sponsored Reserves (`beginSponsoringFutureReserves` / `endSponsoringFutureReserves`), Stellar Fee-Bump Transactions (`buildFeeBumpTransaction`), `accountMerge`, native `secp256r1_verify` (WebAuthn P-256), SHA-256 hashlock handover (`claim_delivery_with_code`).
+- **Frontend:** Vanilla ES Modules + Vite (zero framework bloat), `@stellar/stellar-sdk`, `@stellar/freighter-api` (Varial / Freighter support), WebAuthn API, inline zero-dependency QR generator.
+- **Deployment & CI:** GitHub Actions CI (`cargo test`, WASM build, Vite build) + GitHub Pages (`https://openhangr.github.io/hangr-stash-protocol/`), Stellar Testnet.
 
 ---
 
 ## Live Deployment & Verification (Stellar Testnet)
 
-- **Stash Protocol Contract (O(1)):** `CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP` ([View on Stellar Lab](https://lab.stellar.org/r/testnet/contract/CAKVORQNZUJVS4BNNMQATVRAY5OUYRIXLOAGCQV6VGMNEUXRRXRPTZXP))
+- **Live Demo:** [openhangr.github.io/hangr-stash-protocol](https://openhangr.github.io/hangr-stash-protocol/) · [Field Pad App (`/app.html`)](https://openhangr.github.io/hangr-stash-protocol/app.html)
+- **Stash Protocol Contract (O(1) + Events + TTL + Hashlock):** `CB5I3HGRV35CGWVX5EVEKM44VYSLOHCC6BG7PBZ2G5CMMEGTGEUCZSHH` ([View on Stellar Lab](https://lab.stellar.org/r/testnet/contract/CB5I3HGRV35CGWVX5EVEKM44VYSLOHCC6BG7PBZ2G5CMMEGTGEUCZSHH))
 - **Test USDC (SEP-41) Contract:** `CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC` ([View on Stellar Lab](https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC))
-- **Automated Test Suite:** `17/17` Rust Soroban tests passing (`cargo test`), covering dynamic deposit curves, geo-fence ring classification, remainder dust invariants, WebAuthn P-256 verification, grace-window cutoffs, adversarial refund paths, and a **60-buyer O(1) scale & zero-residual test**.
-- **Instant Judge Demo:** Open the live app, pick any pooling Stash, and click **Pay M-Pesa** (emulated Daraja ramp, pre-filled with Safaricom's global sandbox number `254708374149`—no Kenyan SIM or crypto wallet needed) or **Setup 6 Demo Accounts** to run a full multi-buyer Stash from creation → pooling → auto-lock → pickup → savings claim → doorstep delivery → ephemeral wallet `accountMerge` & B2C payout in under 2 minutes (Varial / Freighter also supported).
+- **Circle Testnet USDC (SAC):** `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` ([View on Stellar Lab](https://lab.stellar.org/r/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA))
+- **Automated Test Suite:** `21/21` Rust Soroban tests passing (`cargo test`), covering supplier auth, typed contract events, dynamic deposit curves, geo-fence ring classification, remainder dust invariants, hashlock QR/PIN settlement, WebAuthn P-256 verification, grace-window cutoffs, adversarial refund paths, and a **60-buyer O(1) scale & zero-residual test**.
+- **Instant Judge Demo:** Open `/app.html` and click **`▶ 60s Live Demo`** in the header to run a full 6-step real-Testnet corridor lifecycle automatically, or click **Pay M-Pesa** (pre-filled with Safaricom's global sandbox number `254708374149`—no Kenyan SIM or crypto wallet needed) to test 0-XLM CAP-33 + Fee-Bump ephemeral wallets.

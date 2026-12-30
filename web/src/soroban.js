@@ -15,31 +15,31 @@ import { formatContractError } from './errors.js';
 
 export const server = new rpc.Server(CONFIG.rpcUrl);
 
-export function formatTusdc(stroops, fractionDigits = 2) {
+export function formatTusdc(stroops, fractionDigits = 2, decimals = CONFIG.tokenDecimals) {
   if (stroops === null || stroops === undefined) return '—';
   const val = typeof stroops === 'bigint' ? stroops : BigInt(stroops);
   const neg = val < 0n;
   const abs = neg ? -val : val;
-  const scale = 10n ** BigInt(CONFIG.tokenDecimals);
+  const scale = 10n ** BigInt(decimals);
   const whole = abs / scale;
   const frac = abs % scale;
-  const fracStr = frac.toString().padStart(CONFIG.tokenDecimals, '0');
+  const fracStr = frac.toString().padStart(decimals, '0');
   const trimmed =
-    fractionDigits >= CONFIG.tokenDecimals
+    fractionDigits >= decimals
       ? fracStr
       : fracStr.slice(0, fractionDigits);
   const wholeFmt = whole.toLocaleString('en-US');
   return `${neg ? '-' : ''}${wholeFmt}.${trimmed}`;
 }
 
-export function parseTusdc(amountStr) {
+export function parseTusdc(amountStr, decimals = CONFIG.tokenDecimals) {
   const cleaned = String(amountStr).trim().replace(/,/g, '');
   if (!/^\d+(\.\d+)?$/.test(cleaned)) {
-    throw new Error('Enter a valid non-negative TUSDC amount.');
+    throw new Error('Enter a valid non-negative token amount.');
   }
   const [whole, frac = ''] = cleaned.split('.');
-  const padded = frac.slice(0, CONFIG.tokenDecimals).padEnd(CONFIG.tokenDecimals, '0');
-  return BigInt(whole) * 10n ** BigInt(CONFIG.tokenDecimals) + BigInt(padded);
+  const padded = frac.slice(0, decimals).padEnd(decimals, '0');
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(padded);
 }
 
 export function unwrapEnum(val) {
@@ -185,10 +185,35 @@ async function sendAndWaitTransaction(signedTx, { expectSoroban = true } = {}) {
 }
 
 /**
- * State-changing Soroban invocation: simulate -> assemble -> sign -> send -> poll.
+ * Wraps a signed inner transaction in a Stellar Fee-Bump Transaction so
+ * `feeSponsorSigner` pays 100% of network + Soroban resource fees (enabling
+ * 0-XLM CAP-33 sponsored ephemeral accounts).
+ */
+async function wrapInFeeBumpIfSponsored(signedInnerTx, feeSponsorSigner) {
+  if (!feeSponsorSigner?.publicKey || !feeSponsorSigner?.signXdr) {
+    return signedInnerTx;
+  }
+  if (feeSponsorSigner.publicKey === signedInnerTx.source) {
+    return signedInnerTx;
+  }
+  const innerFee = BigInt(signedInnerTx.fee || INCLUSION_FEE);
+  // Fee-bump max fee must exceed inner fee + base fee buffer
+  const bumpFee = (innerFee + 50_000n).toString();
+  const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+    feeSponsorSigner.publicKey,
+    bumpFee,
+    signedInnerTx,
+    CONFIG.networkPassphrase
+  );
+  const signedBumpXdr = await feeSponsorSigner.signXdr(feeBumpTx.toXDR());
+  return TransactionBuilder.fromXDR(signedBumpXdr, CONFIG.networkPassphrase);
+}
+
+/**
+ * State-changing Soroban invocation: simulate -> assemble -> sign -> (optional fee-bump) -> send -> poll.
  * `signer` = { publicKey: string, signXdr: (xdr: string) => Promise<string> }
  */
-export async function invokeContract(contractId, method, args = [], signer) {
+export async function invokeContract(contractId, method, args = [], signer, options = {}) {
   if (!signer?.publicKey || !signer?.signXdr) {
     throw new Error('No active wallet or Sandbox actor selected.');
   }
@@ -211,8 +236,9 @@ export async function invokeContract(contractId, method, args = [], signer) {
   const prepared = rpc.assembleTransaction(tx, sim).build();
   const signedXdr = await signer.signXdr(prepared.toXDR());
   const signedTx = TransactionBuilder.fromXDR(signedXdr, CONFIG.networkPassphrase);
+  const finalTx = await wrapInFeeBumpIfSponsored(signedTx, options.feeSponsorSigner);
 
-  return sendAndWaitTransaction(signedTx, { expectSoroban: true });
+  return sendAndWaitTransaction(finalTx, { expectSoroban: true });
 }
 
 // ---- High-level contract helpers ----
@@ -312,16 +338,17 @@ export async function mintTestUsdc(recipientAddress, amountStroops, signer) {
   );
 }
 
-export async function transferTestUsdc(fromAddress, toAddress, amountStroops, signer) {
+export async function transferTestUsdc(fromAddress, toAddress, amountStroops, signer, options = {}) {
   return invokeContract(
-    CONFIG.tokenContractId,
+    options.tokenContractId || CONFIG.tokenContractId,
     'transfer',
     [
       new Address(fromAddress).toScVal(),
       new Address(toAddress).toScVal(),
       nativeToScVal(BigInt(amountStroops), { type: 'i128' }),
     ],
-    signer
+    signer,
+    options
   );
 }
 
@@ -329,7 +356,7 @@ export async function transferTestUsdc(fromAddress, toAddress, amountStroops, si
  * Submits one or more classic Stellar operations (e.g. sponsored createAccount, accountMerge)
  * via Soroban RPC and polls until confirmed on-chain.
  */
-async function submitClassicOperations(operations, primarySigner, extraSigners = []) {
+async function submitClassicOperations(operations, primarySigner, extraSigners = [], options = {}) {
   if (!primarySigner?.publicKey || !primarySigner?.signXdr) {
     throw new Error('No active wallet or signer available.');
   }
@@ -351,8 +378,9 @@ async function submitClassicOperations(operations, primarySigner, extraSigners =
     }
   }
   const signedTx = TransactionBuilder.fromXDR(signedXdr, CONFIG.networkPassphrase);
+  const finalTx = await wrapInFeeBumpIfSponsored(signedTx, options.feeSponsorSigner);
 
-  const res = await sendAndWaitTransaction(signedTx, { expectSoroban: false });
+  const res = await sendAndWaitTransaction(finalTx, { expectSoroban: false });
   return { hash: res.hash, ledger: res.ledger };
 }
 
@@ -395,11 +423,11 @@ export async function createEphemeralAccount(
  * automatically revoking any sponsored base reserve and returning all remaining XLM
  * directly to `destinationPublicKey`.
  */
-export async function mergeEphemeralAccount(destinationPublicKey, ephemeralSigner) {
+export async function mergeEphemeralAccount(destinationPublicKey, ephemeralSigner, options = {}) {
   const op = Operation.accountMerge({
     destination: destinationPublicKey,
   });
-  return submitClassicOperations([op], ephemeralSigner);
+  return submitClassicOperations([op], ephemeralSigner, [], options);
 }
 
 /**
@@ -495,7 +523,8 @@ export async function joinAndFund(
     passkeyPkBytes = null,
     handoverHashBytes = null,
   },
-  signer
+  signer,
+  options = {}
 ) {
   let passkeyScVal = xdr.ScVal.scvVoid();
   if (passkeyPkBytes) {
@@ -523,7 +552,7 @@ export async function joinAndFund(
     handoverHashScVal,
   ];
 
-  const res = await invokeContract(CONFIG.stashContractId, 'join_and_fund', args, signer);
+  const res = await invokeContract(CONFIG.stashContractId, 'join_and_fund', args, signer, options);
   return {
     ...res,
     status: unwrapEnum(res.retval),
@@ -547,12 +576,12 @@ export async function lockStash(stashId, signer) {
  * Claims excess delivery deposit (`delivery_deposit - actual_delivery_fee`) for a buyer.
  * Returns the refunded surplus in stroops (BigInt).
  */
-export async function claimSavings(stashId, buyer, signer) {
+export async function claimSavings(stashId, buyer, signer, options = {}) {
   const args = [
     nativeToScVal(BigInt(stashId), { type: 'u64' }),
     new Address(buyer).toScVal(),
   ];
-  const res = await invokeContract(CONFIG.stashContractId, 'claim_savings', args, signer);
+  const res = await invokeContract(CONFIG.stashContractId, 'claim_savings', args, signer, options);
   return {
     ...res,
     refundedStroops: BigInt(res.retval || 0),
@@ -573,12 +602,12 @@ export async function attestOriginHandover(stashId, signer) {
  * after rider pickup, and atomically releases BOTH `goods_amount` to Supplier AND
  * `actual_delivery_fee` to Rider & Distributor.
  */
-export async function attestBuyerDelivery(stashId, buyer, signer) {
+export async function attestBuyerDelivery(stashId, buyer, signer, options = {}) {
   const args = [
     nativeToScVal(BigInt(stashId), { type: 'u64' }),
     new Address(buyer).toScVal(),
   ];
-  const res = await invokeContract(CONFIG.stashContractId, 'attest_buyer_delivery', args, signer);
+  const res = await invokeContract(CONFIG.stashContractId, 'attest_buyer_delivery', args, signer, options);
   return {
     ...res,
     releasedStroops: BigInt(res.retval || 0),
@@ -686,12 +715,12 @@ export async function releaseBuyerDelivery(stashId, buyer, signer) {
  * - Locked past `grace_deadline` -> transitions to `Cancelled` or `PartiallySettled`
  * - Cancelled / PartiallySettled -> refunds unattested goods/delivery + unclaimed savings
  */
-export async function claimRefund(stashId, buyer, signer) {
+export async function claimRefund(stashId, buyer, signer, options = {}) {
   const args = [
     nativeToScVal(BigInt(stashId), { type: 'u64' }),
     new Address(buyer).toScVal(),
   ];
-  const res = await invokeContract(CONFIG.stashContractId, 'claim_refund', args, signer);
+  const res = await invokeContract(CONFIG.stashContractId, 'claim_refund', args, signer, options);
   return {
     ...res,
     refundedStroops: BigInt(res.retval || 0),

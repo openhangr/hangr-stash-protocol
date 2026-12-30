@@ -14,12 +14,19 @@
       "deploy_tx": "38838f93641a1ba5e1d628b8eaa5d217368d4be55bcc0295ffb9a10755b8a046",
       "explorer_url": "https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC"
     },
+    "usdc_sac": {
+      "contract_id": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "symbol": "USDC",
+      "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "decimals": 7,
+      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+    },
     "stash": {
-      "contract_id": "CDUGQSBEMY2YZMKKCCT27K7GBL6ZLZLZ3WPKRXEL6G2SWYZRVA7K222M",
-      "wasm_hash": "abe8b9ee1253c22f1c55c9b1c5ba0d0ad9c947084c01bedbb14ddcbbf820ddf1",
-      "upload_tx": "7950c769a9915c9de9213e2506d4d821ac1c863dcf732fcef89f9cce140c6427",
-      "deploy_tx": "9f03d9fb005e2091aab74172163e40d3e284b2eb7718740fabcd89432cbbb895",
-      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CDUGQSBEMY2YZMKKCCT27K7GBL6ZLZLZ3WPKRXEL6G2SWYZRVA7K222M"
+      "contract_id": "CB5I3HGRV35CGWVX5EVEKM44VYSLOHCC6BG7PBZ2G5CMMEGTGEUCZSHH",
+      "wasm_hash": "d953909382c100f2be1d7b9e1d126b2e81526a41fa506469a94ecb0567202ff3",
+      "upload_tx": "55a0371c0396a124d03dd13f0049eafc23a16580cbe1f4972e7f0d082c1950c3",
+      "deploy_tx": "a41f9e9257b6e82f7fdd726c43d21f43bbe93bfd67b7dae2d7c7d0f23a559514",
+      "explorer_url": "https://lab.stellar.org/r/testnet/contract/CB5I3HGRV35CGWVX5EVEKM44VYSLOHCC6BG7PBZ2G5CMMEGTGEUCZSHH"
     }
   },
   "smoke_run_stash_1": {

@@ -77,6 +77,17 @@ export const state = {
   },
   mpesaSmsToast: null,
 
+  multiplayer: {
+    serverConnected: false,
+    modalOpen: false,
+    roomCode: null,
+    seats: {},
+    displayName: '',
+    joinCodeInput: '',
+    busy: false,
+    error: null,
+  },
+
   loadingStash: false,
   busyLabel: null,
   error: null,
@@ -168,6 +179,9 @@ export function getKnownLabel(address) {
   const eph = findEphemeralWalletByAddress(address);
   if (eph) {
     if (eph.fundingSource === 'mpesa') {
+      if (eph.ownerLabel) {
+        return `${cleanLabel(eph.ownerLabel, 'Buyer')} · M-Pesa`;
+      }
       return `M-Pesa ${eph.mpesaMaskedPhone || 'Buyer'} (ephemeral)`;
     }
     return `${cleanLabel(eph.parentLabel, 'Buyer')} (ephemeral)`;
@@ -191,9 +205,13 @@ export function findSandboxRoleIdForAddress(address) {
     }
   }
   const eph = findEphemeralWalletByAddress(address);
-  if (eph?.parentPublicKey) {
+  if (eph?.ownerRoleId && state.sandbox.actors[eph.ownerRoleId]) {
+    return eph.ownerRoleId;
+  }
+  const matchPk = eph?.ownerPublicKey || eph?.parentPublicKey;
+  if (matchPk) {
     for (const role of SANDBOX_ROLES) {
-      if (state.sandbox.actors[role.id]?.publicKey === eph.parentPublicKey) {
+      if (state.sandbox.actors[role.id]?.publicKey === matchPk) {
         return role.id;
       }
     }
@@ -201,14 +219,31 @@ export function findSandboxRoleIdForAddress(address) {
   return null;
 }
 
+export function getEphemeralForParentInStash(stashId, parentPublicKey) {
+  if (!stashId || !parentPublicKey) return null;
+  const direct = getEphemeralWallet(stashId, parentPublicKey);
+  if (direct) return direct;
+  const mpesaRecs = findMpesaEphemeralsForStash(stashId);
+  return mpesaRecs.find((r) => r.ownerPublicKey === parentPublicKey) || null;
+}
+
 export function findBuyerLegForParent(stash, parentPublicKey) {
   if (!stash || !parentPublicKey) return null;
+  const directLeg = stash.buyers.find((b) => b.buyer === parentPublicKey);
+  if (directLeg) return directLeg;
   const eph = getEphemeralWallet(stash.id, parentPublicKey);
-  return (
-    stash.buyers.find(
-      (b) => b.buyer === parentPublicKey || (eph && b.buyer === eph.publicKey)
-    ) || null
-  );
+  if (eph) {
+    const ephLeg = stash.buyers.find((b) => b.buyer === eph.publicKey);
+    if (ephLeg) return ephLeg;
+  }
+  const mpesaRecs = findMpesaEphemeralsForStash(stash.id);
+  for (const rec of mpesaRecs) {
+    if (rec.ownerPublicKey === parentPublicKey) {
+      const mpesaLeg = stash.buyers.find((b) => b.buyer === rec.publicKey);
+      if (mpesaLeg) return mpesaLeg;
+    }
+  }
+  return null;
 }
 
 export function findMpesaBuyerContextForStash(stash) {

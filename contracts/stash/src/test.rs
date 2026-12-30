@@ -1547,3 +1547,122 @@ fn test_handover_hashlock_claim_delivery_with_code() {
     assert_eq!(f.token.balance(&f.rider), 450);
     assert_eq!(f.token.balance(&f.distributor), 150);
 }
+
+#[test]
+fn test_create_stash_requires_supplier_auth() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let contract_id = env.register(StashContract, ());
+    let client = StashContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(admin);
+    let supplier = Address::generate(&env);
+    let rider = Address::generate(&env);
+    let distributor = Address::generate(&env);
+
+    // Without auth mocked, create_stash must fail authorization check
+    let res = client.try_create_stash(
+        &StashScope::CrossWard,
+        &sac.address(),
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &supplier,
+        &rider,
+        &distributor,
+        &2_500,
+        &600,
+        &2,
+        &2_000,
+        &5_000,
+        &5_500,
+    );
+    assert!(res.is_err());
+
+    // With supplier auth mocked, create_stash succeeds and records supplier auth
+    env.mock_all_auths();
+    let id = client.create_stash(
+        &StashScope::CrossWard,
+        &sac.address(),
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &supplier,
+        &rider,
+        &distributor,
+        &2_500,
+        &600,
+        &2,
+        &2_000,
+        &5_000,
+        &5_500,
+    );
+    assert_eq!(id, 1);
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, supplier);
+}
+
+#[test]
+fn test_emits_typed_protocol_events() {
+    use soroban_sdk::testutils::Events as _;
+
+    let f = setup();
+    let stash_id = f.client.create_stash(
+        &StashScope::CrossWard,
+        &f.token_id,
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &f.supplier,
+        &f.rider,
+        &f.distributor,
+        &2_500,
+        &600,
+        &2,
+        &2_000,
+        &5_000,
+        &5_500,
+    );
+    assert!(!f.env.events().all().events().is_empty());
+
+    let buyer1 = Address::generate(&f.env);
+    let buyer2 = Address::generate(&f.env);
+    f.token_admin.mint(&buyer1, &5_000);
+    f.token_admin.mint(&buyer2, &5_000);
+
+    f.client.join_and_fund(
+        &stash_id,
+        &buyer1,
+        &-1_292_100,
+        &36_783_000,
+        &1_000,
+        &None,
+        &None,
+    );
+    assert!(!f.env.events().all().events().is_empty());
+
+    // Second join auto-locks and emits BuyerJoined + StashLocked
+    let status = f.client.join_and_fund(
+        &stash_id,
+        &buyer2,
+        &-1_292_100,
+        &36_783_000,
+        &1_000,
+        &None,
+        &None,
+    );
+    assert_eq!(status, StashStatus::Locked);
+    assert!(f.env.events().all().events().len() >= 2);
+
+    // Claim savings emits SavingsClaimed
+    let excess = f.client.claim_savings(&stash_id, &buyer1);
+    assert!(excess > 0);
+    assert!(!f.env.events().all().events().is_empty());
+
+    // Pickup emits OriginHandoverAttested
+    f.client.attest_origin_handover(&stash_id);
+    assert!(!f.env.events().all().events().is_empty());
+
+    // Delivery emits DeliverySettled
+    f.client.attest_buyer_delivery(&stash_id, &buyer1);
+    assert!(!f.env.events().all().events().is_empty());
+}

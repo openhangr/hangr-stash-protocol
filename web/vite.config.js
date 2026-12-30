@@ -12,6 +12,12 @@ export default defineConfig({
       // Allow importing ../deployments/testnet.json
       allow: [path.resolve(__dirname, '..')],
     },
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     outDir: 'dist',

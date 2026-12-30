@@ -1,6 +1,11 @@
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import { CONFIG } from './config.js';
 import { getAccountXlmBalance } from './soroban.js';
+import {
+  getServerSponsorPublicKey,
+  getServerSponsorSigner,
+  isServerConnected,
+} from './serverClient.js';
 
 const RAMP_SPONSOR_KEY = 'hangr_stash_mpesa_ramp_v1';
 const MPESA_PAYOUTS_KEY = 'hangr_stash_mpesa_payouts_v1';
@@ -186,11 +191,34 @@ async function fundSponsorViaFriendbot(publicKey) {
   }
 }
 
-export function getRampSponsorSigner(sponsor = loadRampSponsor()) {
-  if (!sponsor?.secret || !sponsor?.publicKey) return null;
-  const kp = Keypair.fromSecret(sponsor.secret);
+export function getRampSponsorSigner(sponsor = null, expectedPublicKey = null) {
+  const serverPk = getServerSponsorPublicKey();
+  if (
+    isServerConnected() &&
+    serverPk &&
+    (!expectedPublicKey || expectedPublicKey === serverPk)
+  ) {
+    return {
+      publicKey: serverPk,
+      label: 'M-Pesa Ramp Sponsor (Server)',
+      mode: 'server-sponsor',
+      async signXdr(xdr) {
+        const res = await fetch('/api/sponsor/sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ xdr }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Server sponsor signing failed.');
+        return data.signedXdr;
+      },
+    };
+  }
+  const local = sponsor || loadRampSponsor();
+  if (!local?.secret || !local?.publicKey) return null;
+  const kp = Keypair.fromSecret(local.secret);
   return {
-    publicKey: sponsor.publicKey,
+    publicKey: local.publicKey,
     label: 'M-Pesa Ramp Sponsor',
     mode: 'mpesa-ramp',
     async signXdr(xdr) {
@@ -204,8 +232,22 @@ export function getRampSponsorSigner(sponsor = loadRampSponsor()) {
 /**
  * Ensures the Protocol Ramp Sponsor exists and has enough Testnet XLM
  * to sponsor CAP-33 ephemeral accounts (1 XLM reserve + 0.5 XLM fees).
+ * Uses the shared backend relayer when available, falling back to a local
+ * Friendbot-funded sponsor keypair when running purely static.
  */
 export async function ensureRampSponsorReady() {
+  if (isServerConnected()) {
+    try {
+      const signer = await getServerSponsorSigner();
+      return {
+        sponsor: { publicKey: signer.publicKey, source: 'server' },
+        signer,
+      };
+    } catch {
+      // Fall back to local sponsor below
+    }
+  }
+
   let sponsor = loadRampSponsor();
   if (!sponsor) {
     const kp = Keypair.random();
@@ -224,6 +266,47 @@ export async function ensureRampSponsorReady() {
 
   return {
     sponsor,
-    signer: getRampSponsorSigner(sponsor),
+    signer: getRampSponsorSigner(sponsor, sponsor.publicKey),
+  };
+}
+
+/**
+ * Production Anchor / Daraja Adapter interface (SEP-24 + Safaricom Daraja).
+ * Swap the emulated `createEmulatedStkRequest` / `createEmulatedB2cPayout` calls
+ * with this adapter when connecting to a live SEP-24 Kenyan anchor or Daraja backend.
+ */
+export function createSep24DarajaAdapter({
+  anchorTransferServer = '',
+  darajaBridgeUrl = '',
+  assetCode = 'USDC',
+} = {}) {
+  return {
+    protocol: 'SEP-24 / Daraja',
+    assetCode,
+    isConfigured: Boolean(anchorTransferServer || darajaBridgeUrl),
+    async initiateDeposit({ phone, amountKes, ephemeralAccount, stashId }) {
+      if (!darajaBridgeUrl) {
+        return { mode: 'emulated', phone, amountKes, ephemeralAccount, stashId };
+      }
+      const res = await fetch(`${darajaBridgeUrl}/stkpush`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, amountKes, ephemeralAccount, stashId }),
+      });
+      if (!res.ok) throw new Error(`Daraja bridge error (${res.status})`);
+      return res.json();
+    },
+    async initiateWithdraw({ phone, amountStroops, stashId, mergeTx }) {
+      if (!darajaBridgeUrl) {
+        return { mode: 'emulated', phone, amountStroops: String(amountStroops), stashId, mergeTx };
+      }
+      const res = await fetch(`${darajaBridgeUrl}/b2c`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, amountStroops: String(amountStroops), stashId, mergeTx }),
+      });
+      if (!res.ok) throw new Error(`Daraja B2C bridge error (${res.status})`);
+      return res.json();
+    },
   };
 }

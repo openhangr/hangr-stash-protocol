@@ -1,4 +1,4 @@
-import { CONFIG, shortAddr } from './config.js';
+import { CONFIG, getTokenMeta, shortAddr } from './config.js';
 import {
   attestBuyerDelivery,
   attestBuyerDeliveryPasskey,
@@ -35,7 +35,7 @@ import {
   normalizeHandoverCode,
   saveHandoverSecret,
 } from './handover.js';
-import { getSamplePinsForZone } from './presets.js';
+import { CORRIDOR_PRESETS, getSamplePinsForZone, offsetMetersToCoords } from './presets.js';
 import { buildDefaultCreateForm } from './components/createStash.js';
 import {
   DEFAULT_MPESA_PHONE,
@@ -43,8 +43,10 @@ import {
   createEmulatedStkRequest,
   ensureRampSponsorReady,
   formatKes,
+  getRampSponsorSigner,
 } from './mpesaRamp.js';
 import {
+  SANDBOX_ROLES,
   appendSpendingEvent,
   clearEphemeralWalletsForParents,
   clearSandbox,
@@ -53,10 +55,28 @@ import {
   findEphemeralWalletByAddress,
   getEphemeralSigner,
   getEphemeralWallet,
+  getSandboxSigner,
   markEphemeralWalletSwept,
   saveEphemeralWallet,
+  saveSandbox,
   setupSandboxActors,
 } from './wallet.js';
+import {
+  checkServerHealth,
+  claimServerRoomRole,
+  connectLiveSync,
+  createServerRoom,
+  disconnectLiveSync,
+  fetchServerRoom,
+  getClientId,
+  getSavedDisplayName,
+  isServerConnected,
+  publishStashUpdate,
+  releaseServerRoomRole,
+  requestServerMpesaB2c,
+  requestServerMpesaStk,
+  saveDisplayName,
+} from './serverClient.js';
 import {
   MINT_AMOUNT_STROOPS,
   cacheStashSummary,
@@ -77,6 +97,15 @@ export function pushTxLog(entry) {
     ...entry,
   });
   if (state.txLog.length > 20) state.txLog.length = 20;
+  if (entry?.status === 'SUCCESS' && entry?.hash) {
+    publishStashUpdate({
+      stashId: state.stash?.id || state.selectedStashId,
+      roomCode: state.multiplayer.roomCode,
+      action: entry.action || 'tx',
+      actor: entry.actor || null,
+      txHash: entry.hash,
+    });
+  }
   requestRender();
 }
 
@@ -359,13 +388,48 @@ export async function handleMintTusdc() {
   }
 }
 
+/**
+ * Returns a silent Fee-Bump sponsor signer for an ephemeral wallet when available
+ * (M-Pesa Ramp Sponsor or local Sandbox parent), enabling 0-XLM ephemeral accounts.
+ * Returns null for Freighter parents so the user isn't prompted on every ephemeral tx.
+ */
+function resolveFeeSponsorForEphemeral(ephemeralRecord) {
+  if (!ephemeralRecord) return null;
+  if (ephemeralRecord.fundingSource === 'mpesa') {
+    return getRampSponsorSigner(null, ephemeralRecord.parentPublicKey);
+  }
+  if (state.walletMode === 'sandbox' && state.sandbox?.actors && ephemeralRecord.parentPublicKey) {
+    for (const role of SANDBOX_ROLES) {
+      if (state.sandbox.actors[role.id]?.publicKey === ephemeralRecord.parentPublicKey) {
+        return getSandboxSigner(state.sandbox, role.id);
+      }
+    }
+  }
+  return null;
+}
+
 export async function handleCreateStashSubmit(formValues) {
-  const signer = getActiveSigner();
+  let signer = getActiveSigner();
   if (!signer) {
     state.error = 'Set up demo accounts or connect Varial (Freighter) first.';
     requestRender();
     return;
   }
+
+  // `create_stash` enforces `supplier.require_auth()` on-chain.
+  // In Sandbox mode, automatically sign with the Supplier demo actor when its address matches.
+  if (
+    state.walletMode === 'sandbox' &&
+    state.sandbox?.actors?.supplier?.publicKey &&
+    formValues.supplier === state.sandbox.actors.supplier.publicKey
+  ) {
+    signer = getSandboxSigner(state.sandbox, 'supplier');
+  } else if (formValues.supplier && formValues.supplier !== signer.publicKey) {
+    state.error = `create_stash requires the Supplier (${shortAddr(formValues.supplier)}) to sign. Switch to Supplier or set Supplier to your active account (${shortAddr(signer.publicKey)}).`;
+    requestRender();
+    return;
+  }
+
   state.createForm = formValues;
   state.error = null;
   state.notice = null;
@@ -382,9 +446,10 @@ export async function handleCreateStashSubmit(formValues) {
     const fromLatE6 = Math.round(Number(formValues.from_lat) * 1e6);
     const fromLonE6 = Math.round(Number(formValues.from_lon) * 1e6);
 
+    const tokenMeta = getTokenMeta(formValues.token);
     const params = {
       scope: formValues.scope,
-      token: CONFIG.tokenContractId,
+      token: tokenMeta.contractId,
       from_zone: {
         lat_e6: fromLatE6,
         lon_e6: fromLonE6,
@@ -399,11 +464,11 @@ export async function handleCreateStashSubmit(formValues) {
         outer_radius_m: Number(formValues.to_outer_m),
         outer_fee_bps: Number(formValues.outer_fee_bps),
       },
-      supplier: formValues.supplier,
+      supplier: formValues.supplier || signer.publicKey,
       rider: formValues.rider,
       distributor: formValues.distributor,
       distributor_bps: Number(formValues.distributor_bps),
-      rider_base_fee: parseTusdc(formValues.rider_base_fee_tusdc),
+      rider_base_fee: parseTusdc(formValues.rider_base_fee_tusdc, tokenMeta.decimals),
       max_buyers: Number(formValues.max_buyers),
       pooling_deadline: nowSec + poolingOffset,
       delivery_deadline: nowSec + deliveryOffset,
@@ -411,9 +476,9 @@ export async function handleCreateStashSubmit(formValues) {
     };
 
     const res = await createStash(params, signer);
-    pushTxLog({ action: `Created Stash #${res.stashId}`, actor: signer.label, status: 'SUCCESS', hash: res.hash });
+    pushTxLog({ action: `Created Stash #${res.stashId} (${tokenMeta.symbol})`, actor: signer.label, status: 'SUCCESS', hash: res.hash });
     state.activeTab = 'chat';
-    state.notice = `Stash #${res.stashId} is open. Click anywhere on the map to pick a drop-off spot and join.`;
+    state.notice = `Stash #${res.stashId} (${tokenMeta.symbol}) is open. Click anywhere on the map to pick a drop-off spot and join.`;
     await loadStashData(res.stashId);
   } catch (err) {
     state.error = err.message || String(err);
@@ -655,6 +720,7 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
   if (!ephSigner) return null;
 
   const isMpesa = ephemeralRecord.fundingSource === 'mpesa';
+  const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeralRecord);
   let sweepTx = null;
   let sweptTusdc = 0n;
   const bal = await getTokenBalance(ephemeralRecord.publicKey);
@@ -667,7 +733,8 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
       ephemeralRecord.publicKey,
       ephemeralRecord.parentPublicKey,
       bal,
-      ephSigner
+      ephSigner,
+      { feeSponsorSigner }
     );
     sweepTx = sweepRes.hash;
     sweptTusdc = bal;
@@ -695,17 +762,30 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
 
   state.busyLabel = 'Merging & closing ephemeral wallet…';
   requestRender();
-  const mergeRes = await mergeEphemeralAccount(ephemeralRecord.parentPublicKey, ephSigner);
+  const mergeRes = await mergeEphemeralAccount(
+    ephemeralRecord.parentPublicKey,
+    ephSigner,
+    { feeSponsorSigner }
+  );
 
   let mpesaPayout = null;
   if (isMpesa) {
-    mpesaPayout = createEmulatedB2cPayout({
+    const b2cArgs = {
       phone: ephemeralRecord.mpesaPhone || DEFAULT_MPESA_PHONE,
       amountStroops: sweptTusdc,
       stashId: ephemeralRecord.stashId,
       reason: sweptTusdc > 0n ? 'Savings / Refund' : 'Delivery Settled',
       mergeTx: mergeRes.hash,
-    });
+    };
+    if (isServerConnected()) {
+      try {
+        mpesaPayout = await requestServerMpesaB2c(b2cArgs);
+      } catch {
+        mpesaPayout = createEmulatedB2cPayout(b2cArgs);
+      }
+    } else {
+      mpesaPayout = createEmulatedB2cPayout(b2cArgs);
+    }
     state.mpesaSmsToast = mpesaPayout;
   }
 
@@ -838,12 +918,22 @@ export async function handleConfirmMpesaJoin({
   const currentStk = state.mpesaModal.stkRequest;
   if (!currentStk) return;
 
-  const stk = createEmulatedStkRequest({
+  const stkArgs = {
     phone: phone || currentStk.phone || DEFAULT_MPESA_PHONE,
     stashId: state.stash.id,
     goodsStroops: currentStk.goodsStroops,
     freightStroops: currentStk.freightStroops,
-  });
+  };
+  let stk;
+  if (isServerConnected()) {
+    try {
+      stk = await requestServerMpesaStk(stkArgs);
+    } catch {
+      stk = createEmulatedStkRequest(stkArgs);
+    }
+  } else {
+    stk = createEmulatedStkRequest(stkArgs);
+  }
 
   state.error = null;
   state.notice = null;
@@ -863,13 +953,36 @@ export async function handleConfirmMpesaJoin({
 
   try {
     const { signer: rampSigner } = await ensureRampSponsorReady();
+    const activeSigner = getActiveSigner();
+    const ownerRoleId =
+      state.walletMode === 'sandbox' &&
+      state.sandbox?.activeRole &&
+      ['buyer1', 'buyer2', 'buyer3'].includes(state.sandbox.activeRole)
+        ? state.sandbox.activeRole
+        : null;
+    const ownerPublicKey = ownerRoleId
+      ? state.sandbox.actors[ownerRoleId]?.publicKey || null
+      : activeSigner &&
+          activeSigner.publicKey !== state.stash.supplier &&
+          activeSigner.publicKey !== state.stash.distributor &&
+          activeSigner.publicKey !== state.stash.rider
+        ? activeSigner.publicKey
+        : null;
+    const ownerLabel = ownerRoleId
+      ? state.sandbox.actors[ownerRoleId]?.label || null
+      : ownerPublicKey
+        ? activeSigner?.label || null
+        : null;
 
     const ephemeralRecord = createEphemeralWalletRecord(
       state.stash.id,
       rampSigner.publicKey,
-      `M-Pesa ${stk.maskedPhone}`,
+      ownerLabel ? `${cleanLabel(ownerLabel, 'Buyer')} (M-Pesa)` : `M-Pesa ${stk.maskedPhone}`,
       {
         fundingSource: 'mpesa',
+        ownerPublicKey,
+        ownerRoleId,
+        ownerLabel,
         mpesaPhone: stk.phone,
         mpesaMaskedPhone: stk.maskedPhone,
         mpesaCheckoutId: stk.checkoutRequestId,
@@ -887,7 +1000,7 @@ export async function handleConfirmMpesaJoin({
 
     const createRes = await createEphemeralAccount(
       ephemeralRecord.publicKey,
-      '0.5',
+      '0',
       rampSigner,
       ephSigner
     );
@@ -895,7 +1008,7 @@ export async function handleConfirmMpesaJoin({
     state.mpesaModal.createTx = createRes.hash;
     saveEphemeralWallet(ephemeralRecord);
     pushTxLog({
-      action: `M-Pesa ${stk.receiptCode} (${formatKes(stk.totalKes)}) → spawned CAP-33 ephemeral ${shortAddr(ephemeralRecord.publicKey)}`,
+      action: `M-Pesa ${stk.receiptCode} (${formatKes(stk.totalKes)}) → spawned 0-XLM CAP-33 ephemeral ${shortAddr(ephemeralRecord.publicKey)}`,
       actor: `M-Pesa ${stk.maskedPhone}`,
       status: 'SUCCESS',
       hash: createRes.hash,
@@ -956,7 +1069,8 @@ export async function handleConfirmMpesaJoin({
         passkeyPkBytes,
         handoverHashBytes,
       },
-      ephSigner
+      ephSigner,
+      { feeSponsorSigner: rampSigner }
     );
     saveHandoverSecret(
       state.stash.id,
@@ -1077,7 +1191,8 @@ export async function handleClaimSavings(buyerAddress) {
   state.busyLabel = ephemeral ? 'Claiming savings (auto-signing)…' : 'Claiming savings…';
   requestRender();
   try {
-    const res = await claimSavings(state.stash.id, buyerAddress, signer);
+    const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeral);
+    const res = await claimSavings(state.stash.id, buyerAddress, signer, { feeSponsorSigner });
     pushTxLog({
       action: `Claimed $${formatTusdc(res.refundedStroops)} savings`,
       actor: displayActor,
@@ -1141,7 +1256,8 @@ export async function handleAttestBuyerDelivery(buyerAddress) {
     : 'Confirming delivery & releasing funds…';
   requestRender();
   try {
-    const res = await attestBuyerDelivery(state.stash.id, buyerAddress, signer);
+    const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeral);
+    const res = await attestBuyerDelivery(state.stash.id, buyerAddress, signer, { feeSponsorSigner });
     pushTxLog({
       action: `Confirmed delivery & released $${formatTusdc(res.releasedStroops)} (goods + freight, #${state.stash.id})`,
       actor: displayActor,
@@ -1328,7 +1444,8 @@ export async function handleClaimRefund(buyerAddress) {
   state.busyLabel = ephemeral ? 'Claiming refund (auto-signing)…' : 'Claiming refund…';
   requestRender();
   try {
-    const res = await claimRefund(state.stash.id, buyerAddress, signer);
+    const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeral);
+    const res = await claimRefund(state.stash.id, buyerAddress, signer, { feeSponsorSigner });
     pushTxLog({
       action: `Claimed $${formatTusdc(res.refundedStroops)} refund`,
       actor: displayActor,
@@ -1362,4 +1479,243 @@ export async function handleClaimRefund(buyerAddress) {
     state.busyLabel = null;
     requestRender();
   }
+}
+
+// =========================================================
+// MULTI-USER ROOMS & LIVE CROSS-DEVICE SYNC
+// =========================================================
+
+function setRoomUrlParam(code) {
+  try {
+    const url = new URL(window.location.href);
+    if (code) {
+      url.searchParams.set('room', code);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // ignore history errors
+  }
+}
+
+function startLiveSyncForCurrentContext() {
+  connectLiveSync({
+    roomCode: state.multiplayer.roomCode,
+    onConnectionChange(connected) {
+      if (state.multiplayer.serverConnected !== connected) {
+        state.multiplayer.serverConnected = connected;
+        requestRender();
+      }
+    },
+    onStashUpdated(payload) {
+      if (state.busyLabel) return;
+      const targetId =
+        payload?.stashId &&
+        (!state.stash || Number(payload.stashId) === Number(state.stash.id) || Number(payload.stashId) > state.stashCount)
+          ? Number(payload.stashId)
+          : state.selectedStashId;
+      loadStashData(targetId);
+      refreshActiveBalance();
+    },
+    onRoomUpdated(payload) {
+      if (!state.multiplayer.roomCode || payload?.code !== state.multiplayer.roomCode) return;
+      state.multiplayer.seats = payload.seats || {};
+      if (payload.stashId && state.stash && Number(payload.stashId) !== Number(state.stash.id) && !state.busyLabel) {
+        loadStashData(Number(payload.stashId));
+      }
+      requestRender();
+    },
+  });
+}
+
+export async function initServerAndLiveSync() {
+  state.multiplayer.displayName = getSavedDisplayName();
+  const health = await checkServerHealth();
+  state.multiplayer.serverConnected = Boolean(health?.ok);
+  requestRender();
+
+  if (!health?.ok) return;
+
+  // Check if user opened a shared ?room=CODE invite link
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlRoom = params.get('room');
+    if (urlRoom) {
+      await handleJoinRoom(urlRoom, state.multiplayer.displayName || 'Guest', { silent: true });
+      return;
+    }
+  } catch {
+    // ignore URL parse error
+  }
+
+  startLiveSyncForCurrentContext();
+}
+
+export function handleOpenRoomModal() {
+  state.multiplayer.modalOpen = true;
+  state.multiplayer.error = null;
+  state.showAccountMenu = false;
+  requestRender();
+}
+
+export function handleCloseRoomModal() {
+  if (state.multiplayer.busy) return;
+  state.multiplayer.modalOpen = false;
+  state.multiplayer.error = null;
+  requestRender();
+}
+
+export async function handleCreateRoom(displayName) {
+  const cleanName = String(displayName || state.multiplayer.displayName || 'Host').trim() || 'Host';
+  saveDisplayName(cleanName);
+  state.multiplayer.displayName = cleanName;
+  state.multiplayer.error = null;
+  state.multiplayer.busy = true;
+  requestRender();
+
+  try {
+    if (!state.sandbox) {
+      await handleSetupSandbox();
+    }
+    if (!state.sandbox?.actors) {
+      throw new Error('Could not initialize Testnet accounts for this room.');
+    }
+    const preferredRole = state.sandbox.activeRole || 'buyer1';
+    const room = await createServerRoom({
+      actors: state.sandbox.actors,
+      stashId: state.stash?.id || state.selectedStashId || 1,
+      displayName: cleanName,
+      preferredRole,
+    });
+    state.multiplayer.roomCode = room.code;
+    state.multiplayer.seats = room.seats || {};
+    state.multiplayer.serverConnected = true;
+    setRoomUrlParam(room.code);
+    startLiveSyncForCurrentContext();
+    state.notice = `Multiplayer Room ${room.code} is live! Share the invite link so other devices can claim roles.`;
+  } catch (err) {
+    state.multiplayer.error = err.message || String(err);
+  } finally {
+    state.multiplayer.busy = false;
+    requestRender();
+  }
+}
+
+export async function handleJoinRoom(rawCode, displayName, { silent = false } = {}) {
+  const code = String(rawCode || state.multiplayer.joinCodeInput || '')
+    .trim()
+    .toUpperCase();
+  if (!code) {
+    state.multiplayer.error = 'Enter a 4-character room code (e.g. HGR4).';
+    requestRender();
+    return;
+  }
+
+  const cleanName = String(displayName || state.multiplayer.displayName || 'Guest').trim() || 'Guest';
+  saveDisplayName(cleanName);
+  state.multiplayer.displayName = cleanName;
+  state.multiplayer.error = null;
+  state.multiplayer.busy = true;
+  requestRender();
+
+  try {
+    const room = await fetchServerRoom(code);
+    const clientId = getClientId();
+    // Pick the first unclaimed role in practical order: buyer1 -> buyer2 -> buyer3 -> rider -> supplier -> distributor
+    const claimOrder = ['buyer1', 'buyer2', 'buyer3', 'rider', 'supplier', 'distributor'];
+    const existingSeatRole = Object.entries(room.seats || {}).find(
+      ([, seat]) => seat?.clientId === clientId
+    )?.[0];
+    const freeRole =
+      existingSeatRole ||
+      claimOrder.find((r) => !room.seats?.[r]) ||
+      'buyer2';
+
+    const claimed = await claimServerRoomRole(room.code, {
+      roleId: freeRole,
+      displayName: cleanName,
+      force: !room.seats?.[freeRole] ? false : Boolean(existingSeatRole),
+    });
+
+    state.walletMode = 'sandbox';
+    state.sandbox = {
+      activeRole: freeRole,
+      actors: claimed.actors,
+      roomCode: claimed.code,
+    };
+    saveSandbox(state.sandbox);
+    state.createForm.supplier = claimed.actors.supplier.publicKey;
+    state.createForm.rider = claimed.actors.rider.publicKey;
+    state.createForm.distributor = claimed.actors.distributor.publicKey;
+    state.multiplayer.roomCode = claimed.code;
+    state.multiplayer.seats = claimed.seats || {};
+    state.multiplayer.serverConnected = true;
+    state.multiplayer.joinCodeInput = claimed.code;
+    setRoomUrlParam(claimed.code);
+    startLiveSyncForCurrentContext();
+
+    if (!silent) {
+      state.notice = `Joined Room ${claimed.code} as ${SANDBOX_ROLES.find((r) => r.id === freeRole)?.label || freeRole}.`;
+    }
+    await Promise.all([
+      loadStashData(claimed.stashId || state.selectedStashId || 1),
+      refreshActiveBalance(),
+    ]);
+  } catch (err) {
+    state.multiplayer.error = err.message || String(err);
+  } finally {
+    state.multiplayer.busy = false;
+    requestRender();
+  }
+}
+
+export async function handleClaimRoomRole(roleId, force = false) {
+  const code = state.multiplayer.roomCode;
+  if (!code || !roleId) return;
+  const cleanName = state.multiplayer.displayName || getSavedDisplayName() || 'Player';
+  state.multiplayer.error = null;
+  state.multiplayer.busy = true;
+  requestRender();
+
+  try {
+    const room = await claimServerRoomRole(code, {
+      roleId,
+      displayName: cleanName,
+      force,
+    });
+    state.multiplayer.seats = room.seats || {};
+    if (state.sandbox) {
+      state.sandbox.activeRole = roleId;
+      saveSandbox(state.sandbox);
+    }
+    state.activeBalance = null;
+    await refreshActiveBalance();
+  } catch (err) {
+    state.multiplayer.error = err.message || String(err);
+  } finally {
+    state.multiplayer.busy = false;
+    requestRender();
+  }
+}
+
+export async function handleLeaveRoom() {
+  const code = state.multiplayer.roomCode;
+  if (code) {
+    try {
+      await releaseServerRoomRole(code);
+    } catch {
+      // ignore
+    }
+  }
+  state.multiplayer.roomCode = null;
+  state.multiplayer.seats = {};
+  state.multiplayer.modalOpen = false;
+  setRoomUrlParam(null);
+  if (isServerConnected()) {
+    startLiveSyncForCurrentContext();
+  } else {
+    disconnectLiveSync();
+  }
+  requestRender();
 }

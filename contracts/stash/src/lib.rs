@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod errors;
+pub mod events;
 pub mod geo;
 pub mod passkey;
 pub mod pricing;
@@ -13,6 +14,10 @@ mod test;
 use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, Env, Vec};
 
 use crate::errors::StashError;
+use crate::events::{
+    BuyerJoined, DeliverySettled, OriginHandoverAttested, RefundClaimed, SavingsClaimed,
+    StashCancelled, StashCreated, StashLocked,
+};
 use crate::geo::{classify_point, validate_zone, Ring};
 use crate::passkey::{
     base64url_encode_32, client_data_contains_challenge, compute_passkey_challenge,
@@ -21,10 +26,21 @@ use crate::pricing::{
     compute_actual_delivery_fee, compute_delivery_deposit, finalize_lock, resolve_buyer_leg,
     BPS_DENOMINATOR,
 };
-use crate::storage::{load_buyer_leg, load_stash, save_buyer_leg, save_stash};
+use crate::storage::{
+    load_buyer_leg, load_stash, mark_nonce_used, save_buyer_at, save_buyer_leg, save_stash,
+    save_stash_count,
+};
 use crate::types::{BuyerLeg, DataKey, GeoZone, StashAgreement, StashScope, StashStatus};
 
 const MAX_BUYERS_PAGE_LIMIT: u32 = 100;
+
+const SETTLE_METHOD_WALLET: u32 = 1;
+const SETTLE_METHOD_PASSKEY: u32 = 2;
+const SETTLE_METHOD_HANDOVER_CODE: u32 = 3;
+const SETTLE_METHOD_PERMISSIONLESS: u32 = 4;
+
+const CANCEL_REASON_UNDERFUNDED_POOL: u32 = 1;
+const CANCEL_REASON_ZERO_DELIVERIES: u32 = 2;
 
 #[contract]
 pub struct StashContract;
@@ -49,6 +65,8 @@ impl StashContract {
         delivery_deadline: u64,
         grace_deadline: u64,
     ) -> Result<u64, StashError> {
+        supplier.require_auth();
+
         validate_zone(&from_zone)?;
         validate_zone(&to_zone)?;
 
@@ -104,12 +122,19 @@ impl StashContract {
             status: StashStatus::Pooling,
         };
 
-        env.storage()
-            .persistent()
-            .set(&DataKey::StashCount, &next_id);
-        env.storage()
-            .persistent()
-            .set(&DataKey::Stash(next_id), &agreement);
+        save_stash_count(&env, next_id);
+        save_stash(&env, &agreement);
+
+        StashCreated {
+            stash_id: next_id,
+            supplier: agreement.supplier,
+            rider: agreement.rider,
+            distributor: agreement.distributor,
+            token: agreement.token,
+            rider_base_fee: agreement.rider_base_fee,
+            max_buyers: agreement.max_buyers,
+        }
+        .publish(&env);
 
         Ok(next_id)
     }
@@ -224,10 +249,8 @@ impl StashContract {
             handover_hash,
         };
 
-        env.storage().persistent().set(&leg_key, &leg);
-        env.storage()
-            .persistent()
-            .set(&DataKey::BuyerAt(stash_id, buyer_index), &buyer);
+        save_buyer_leg(&env, stash_id, &leg);
+        save_buyer_at(&env, stash_id, buyer_index, &buyer);
 
         stash.total_goods = new_total_goods;
         stash.total_delivery_deposited = new_total_delivery;
@@ -235,11 +258,28 @@ impl StashContract {
         stash.outer_count = new_outer_count;
         stash.total_weight = new_total_weight;
 
+        BuyerJoined {
+            stash_id,
+            buyer: buyer.clone(),
+            index: buyer_index,
+            in_outer_ring,
+            goods_amount,
+            delivery_deposit,
+        }
+        .publish(&env);
+
         // O(1) auto-lock when full and delivery pool covers rider_base_fee.
         if stash.buyer_count == stash.max_buyers
             && stash.total_delivery_deposited >= stash.rider_base_fee
         {
             finalize_lock(&mut stash)?;
+            StashLocked {
+                stash_id,
+                buyer_count: stash.buyer_count,
+                total_goods: stash.total_goods,
+                total_delivery_deposited: stash.total_delivery_deposited,
+            }
+            .publish(&env);
         }
 
         save_stash(&env, &stash);
@@ -267,6 +307,11 @@ impl StashContract {
             if now > stash.pooling_deadline {
                 stash.status = StashStatus::Cancelled;
                 save_stash(&env, &stash);
+                StashCancelled {
+                    stash_id,
+                    reason_code: CANCEL_REASON_UNDERFUNDED_POOL,
+                }
+                .publish(&env);
                 return Ok(StashStatus::Cancelled);
             }
             return Err(StashError::InsufficientDeliveryPool);
@@ -274,6 +319,13 @@ impl StashContract {
 
         finalize_lock(&mut stash)?;
         save_stash(&env, &stash);
+        StashLocked {
+            stash_id,
+            buyer_count: stash.buyer_count,
+            total_goods: stash.total_goods,
+            total_delivery_deposited: stash.total_delivery_deposited,
+        }
+        .publish(&env);
         Ok(StashStatus::Locked)
     }
 
@@ -310,6 +362,13 @@ impl StashContract {
         let token_client = token::Client::new(&env, &stash.token);
         token_client.transfer(&env.current_contract_address(), &buyer, &excess);
 
+        SavingsClaimed {
+            stash_id,
+            buyer,
+            excess_amount: excess,
+        }
+        .publish(&env);
+
         Ok(excess)
     }
 
@@ -332,6 +391,11 @@ impl StashContract {
 
         stash.origin_handover_attested = true;
         save_stash(&env, &stash);
+        OriginHandoverAttested {
+            stash_id,
+            rider: stash.rider,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -367,7 +431,7 @@ impl StashContract {
             .attested_count
             .checked_add(1)
             .ok_or(StashError::MathOverflow)?;
-        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg, SETTLE_METHOD_WALLET)
     }
 
     /// 7. Buyer attests receipt of their delivery leg using a native WebAuthn P-256
@@ -439,13 +503,13 @@ impl StashContract {
         env.crypto().secp256r1_verify(&pk, &digest, &signature);
 
         // Effects: record used nonce, mark buyer leg attested, and auto-release goods + freight.
-        env.storage().persistent().set(&nonce_key, &true);
+        mark_nonce_used(&env, stash_id, &buyer, nonce);
         leg.delivered_attested = true;
         stash.attested_count = stash
             .attested_count
             .checked_add(1)
             .ok_or(StashError::MathOverflow)?;
-        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg, SETTLE_METHOD_PASSKEY)
     }
 
     /// 7b. Rider claims a buyer's delivery leg using the buyer's doorstep handover
@@ -493,7 +557,7 @@ impl StashContract {
             .attested_count
             .checked_add(1)
             .ok_or(StashError::MathOverflow)?;
-        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg, SETTLE_METHOD_HANDOVER_CODE)
     }
 
     /// 8. Permissionlessly release a buyer's goods + delivery fee if attested and
@@ -518,7 +582,7 @@ impl StashContract {
             return Err(StashError::DeliveryAlreadyReleased);
         }
 
-        settle_buyer_delivery_leg(&env, &mut stash, &mut leg)
+        settle_buyer_delivery_leg(&env, &mut stash, &mut leg, SETTLE_METHOD_PERMISSIONLESS)
     }
 
     /// 9. Claim eligible refund for a buyer in O(1) when a Stash is `Cancelled`
@@ -535,12 +599,14 @@ impl StashContract {
         }
 
         let now = env.ledger().timestamp();
+        let mut cancel_reason: Option<u32> = None;
         match stash.status {
             StashStatus::Pooling => {
                 if now > stash.pooling_deadline
                     && stash.total_delivery_deposited < stash.rider_base_fee
                 {
                     stash.status = StashStatus::Cancelled;
+                    cancel_reason = Some(CANCEL_REASON_UNDERFUNDED_POOL);
                 } else {
                     return Err(StashError::InvalidStatus);
                 }
@@ -551,6 +617,7 @@ impl StashContract {
                 }
                 if stash.attested_count == 0 {
                     stash.status = StashStatus::Cancelled;
+                    cancel_reason = Some(CANCEL_REASON_ZERO_DELIVERIES);
                 } else {
                     stash.status = StashStatus::PartiallySettled;
                 }
@@ -622,6 +689,20 @@ impl StashContract {
 
         let token_client = token::Client::new(&env, &stash.token);
         token_client.transfer(&env.current_contract_address(), &buyer, &refund_amount);
+
+        if let Some(reason_code) = cancel_reason {
+            StashCancelled {
+                stash_id,
+                reason_code,
+            }
+            .publish(&env);
+        }
+        RefundClaimed {
+            stash_id,
+            buyer,
+            refund_amount,
+        }
+        .publish(&env);
 
         Ok(refund_amount)
     }
@@ -731,6 +812,7 @@ fn settle_buyer_delivery_leg(
     env: &Env,
     stash: &mut StashAgreement,
     leg: &mut BuyerLeg,
+    method: u32,
 ) -> Result<i128, StashError> {
     let goods = leg.goods_amount;
     let fee = compute_actual_delivery_fee(stash, leg)?;
@@ -770,6 +852,16 @@ fn settle_buyer_delivery_leg(
     if dist_share > 0 {
         token_client.transfer(&self_addr, &stash.distributor, &dist_share);
     }
+
+    DeliverySettled {
+        stash_id: stash.id,
+        buyer: leg.buyer.clone(),
+        goods_amount: goods,
+        rider_share,
+        distributor_share: dist_share,
+        method,
+    }
+    .publish(env);
 
     Ok(total_released)
 }

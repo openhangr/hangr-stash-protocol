@@ -2,7 +2,12 @@ import { accountExplorerUrl, shortAddr, txExplorerUrl } from '../config.js';
 import { formatTusdc } from '../soroban.js';
 import { isWebAuthnSupported } from '../passkey.js';
 import { KES_PER_USD, formatKes } from '../mpesaRamp.js';
-import { escapeHtml, state } from '../state.js';
+import {
+  escapeHtml,
+  findBuyerLegForParent,
+  findSandboxRoleIdForAddress,
+  state,
+} from '../state.js';
 
 export function renderMpesaModal() {
   const m = state.mpesaModal;
@@ -18,6 +23,32 @@ export function renderMpesaModal() {
     if (isProcessing && m.progressStep === n) return 'is-active';
     return '';
   };
+
+  let nextRoleAction = null;
+  if (isDone && state.stash && state.walletMode === 'sandbox' && state.sandbox?.actors) {
+    const stash = state.stash;
+    if (stash.status === 'Pooling' && stash.buyers.length < stash.max_buyers) {
+      const nextBuyerRole = ['buyer1', 'buyer2', 'buyer3'].find(
+        (rid) =>
+          state.sandbox.actors[rid] &&
+          !findBuyerLegForParent(stash, state.sandbox.actors[rid].publicKey)
+      );
+      if (nextBuyerRole) {
+        nextRoleAction = {
+          roleId: nextBuyerRole,
+          label: `Next: ${state.sandbox.actors[nextBuyerRole].label} →`,
+        };
+      }
+    } else if (stash.status === 'Locked' && !stash.origin_handover_attested) {
+      const riderRoleId = findSandboxRoleIdForAddress(stash.rider);
+      if (riderRoleId) {
+        nextRoleAction = {
+          roleId: riderRoleId,
+          label: 'Next: Rider (Confirm Pickup) →',
+        };
+      }
+    }
+  }
 
   return `
     <div class="mpesa-overlay" id="mpesa-modal-overlay" role="dialog" aria-modal="true" aria-label="M-Pesa STK Push">
@@ -165,9 +196,22 @@ export function renderMpesaModal() {
                       Your disposable Stellar account is active only for Stash #${stk.stashId}. When savings/delivery settle, leftover funds sweep back to M-Pesa and the Stellar account is permanently merged &amp; closed (0 XLM).
                     </div>
                     <div class="mpesa-actions">
-                      <button type="button" class="mpesa-pay-btn" id="btn-done-mpesa-modal">
-                        Continue in Field Pad
-                      </button>
+                      ${
+                        nextRoleAction
+                          ? `
+                            <button type="button" class="hc-btn" id="btn-done-mpesa-modal">
+                              Stay Here
+                            </button>
+                            <button type="button" class="mpesa-pay-btn" data-mpesa-next-role="${escapeHtml(nextRoleAction.roleId)}">
+                              ${escapeHtml(nextRoleAction.label)}
+                            </button>
+                          `
+                          : `
+                            <button type="button" class="mpesa-pay-btn" id="btn-done-mpesa-modal">
+                              Continue in Field Pad
+                            </button>
+                          `
+                      }
                     </div>
                   `
                   : `

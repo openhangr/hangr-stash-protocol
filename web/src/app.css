@@ -1952,3 +1952,242 @@ a {
   color: #34d399;
   text-decoration: underline;
 }
+
+/* ---------------------------------------------------------
+   Live Economics Proof Strip
+--------------------------------------------------------- */
+.fp-econ-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px 12px;
+  margin: 0 0 10px;
+  border: 1px solid var(--fp-border, rgba(22, 22, 20, 0.1));
+  border-radius: 6px;
+  background: rgba(22, 22, 20, 0.025);
+}
+
+.fp-econ-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fp-econ-k {
+  font-family: var(--fp-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
+  color: var(--fp-muted);
+}
+
+.fp-econ-v {
+  font-family: var(--fp-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fp-ink, #161614);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.fp-econ-v.is-live {
+  color: #0d7a52;
+}
+
+.fp-econ-badge {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(13, 159, 110, 0.14);
+  color: #0b6e4a;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.fp-econ-sub {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--fp-muted);
+}
+
+/* ---------------------------------------------------------
+   Multi-User Room Modal & Live Sync Indicator
+--------------------------------------------------------- */
+.hdr-live-dot.is-offline,
+.mpesa-dot.is-offline {
+  background: #a3a39e;
+  box-shadow: none;
+}
+
+.hdr-btn-room-active {
+  border-color: rgba(13, 159, 110, 0.5);
+  background: rgba(13, 159, 110, 0.09);
+  color: #0b6e4a;
+  font-weight: 600;
+}
+
+.room-sheet {
+  max-width: 440px;
+}
+
+.room-offline-note {
+  padding: 12px;
+  border-radius: 6px;
+  background: rgba(22, 22, 20, 0.05);
+  font-size: 12px;
+  color: var(--fp-muted);
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.room-offline-note code {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #17231d;
+  color: #eef5f0;
+  font-size: 11px;
+}
+
+.room-k {
+  font-family: var(--fp-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--fp-muted);
+}
+
+.room-invite-card {
+  padding: 12px;
+  border: 1px solid rgba(13, 159, 110, 0.35);
+  border-radius: 6px;
+  background: rgba(13, 159, 110, 0.06);
+  margin-bottom: 12px;
+}
+
+.room-invite-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.room-code {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #0b6e4a;
+}
+
+.room-invite-url {
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid rgba(22, 22, 20, 0.12);
+  color: var(--fp-ink);
+  word-break: break-all;
+  margin-bottom: 6px;
+}
+
+.room-invite-hint {
+  font-size: 11.5px;
+  color: var(--fp-muted);
+  line-height: 1.4;
+}
+
+.room-seats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.room-seat-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(22, 22, 20, 0.16);
+  background: #ffffff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.room-seat-btn:hover:not(:disabled) {
+  border-color: #0d9f6e;
+}
+
+.room-seat-btn.is-mine {
+  border-color: #0d9f6e;
+  background: rgba(13, 159, 110, 0.1);
+}
+
+.room-seat-btn.is-taken {
+  background: rgba(22, 22, 20, 0.035);
+}
+
+.room-seat-role {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fp-ink);
+}
+
+.room-seat-status {
+  font-family: var(--fp-mono);
+  font-size: 10px;
+  color: var(--fp-muted);
+}
+
+.room-seat-btn.is-mine .room-seat-status {
+  color: #0b6e4a;
+  font-weight: 600;
+}
+
+.room-setup-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.room-card-option {
+  padding: 11px 12px;
+  border: 1px solid rgba(22, 22, 20, 0.12);
+  border-radius: 6px;
+  background: rgba(22, 22, 20, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.room-opt-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fp-ink);
+}
+
+.room-opt-desc {
+  font-size: 11.5px;
+  color: var(--fp-muted);
+  line-height: 1.4;
+}
+
+.room-join-row {
+  display: flex;
+  gap: 6px;
+}
+
+.room-join-row input {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid rgba(22, 22, 20, 0.2);
+  border-radius: 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
