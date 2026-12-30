@@ -3,6 +3,8 @@
 // and reveals the QR/PIN to the rider in person so the rider can atomically
 // verify and claim settlement via `claim_delivery_with_code`.
 
+import { hash as stellarSha256 } from '@stellar/stellar-sdk';
+
 const HANDOVER_STORAGE_KEY = 'hangr_stash_handover_secrets_v1';
 const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 32 unambiguous chars (no 0/O/1/I)
 
@@ -50,8 +52,11 @@ export function encodeHandoverSecretBytes(raw) {
 
 export async function computeHandoverHash(raw) {
   const bytes = encodeHandoverSecretBytes(raw);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return new Uint8Array(digest);
+  if (globalThis.crypto?.subtle?.digest) {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+    return new Uint8Array(digest);
+  }
+  return new Uint8Array(stellarSha256(bytes));
 }
 
 export function buildHandoverQrPayload(stashId, secret) {
