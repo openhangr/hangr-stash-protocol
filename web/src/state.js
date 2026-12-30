@@ -82,6 +82,8 @@ export const state = {
     modalOpen: false,
     roomCode: null,
     seats: {},
+    isHost: false,
+    ownedRole: null,
     displayName: '',
     joinCodeInput: '',
     busy: false,

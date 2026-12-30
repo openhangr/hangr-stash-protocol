@@ -33,6 +33,7 @@ import {
   handleCreateStashSubmit,
   handleDismissMpesaSmsToast,
   handleGeoPick,
+  handleHostUnlockSeat,
   handleJoinRoom,
   handleJoinStashSubmit,
   handleLeaveRoom,
@@ -192,6 +193,9 @@ function bindEvents() {
   if (openRoomBtn) {
     openRoomBtn.addEventListener('click', handleOpenRoomModal);
   }
+  document.querySelectorAll('[data-open-room-modal]').forEach((btn) => {
+    btn.addEventListener('click', handleOpenRoomModal);
+  });
 
   ['btn-close-room-modal', 'btn-close-room-done'].forEach((id) => {
     const el = document.getElementById(id);
@@ -257,8 +261,15 @@ function bindEvents() {
   document.querySelectorAll('[data-claim-room-role]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const roleId = btn.dataset.claimRoomRole;
-      const force = btn.dataset.claimRoomForce === '1';
-      handleClaimRoomRole(roleId, force);
+      handleClaimRoomRole(roleId);
+    });
+  });
+
+  document.querySelectorAll('[data-host-unlock-role]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const roleId = btn.dataset.hostUnlockRole;
+      handleHostUnlockSeat(roleId);
     });
   });
 
@@ -299,7 +310,24 @@ function bindEvents() {
       if (!state.sandbox) return;
       const fromPopover = Boolean(btn.closest('#account-popover'));
       if (fromPopover) e.stopPropagation();
-      state.sandbox.activeRole = btn.dataset.switchRole;
+      const targetRole = btn.dataset.switchRole;
+      if (state.multiplayer?.roomCode) {
+        if (targetRole === state.multiplayer.ownedRole && state.sandbox.activeRole === targetRole) {
+          if (!fromPopover) state.showAccountMenu = false;
+          render();
+          return;
+        }
+        const seat = state.multiplayer.seats?.[targetRole];
+        if (seat && targetRole !== state.multiplayer.ownedRole) {
+          state.notice = `${targetRole} is locked by ${seat.name}. Pick an open seat or ask the room host to unlock it.`;
+          render();
+          return;
+        }
+        if (!fromPopover) state.showAccountMenu = false;
+        handleClaimRoomRole(targetRole);
+        return;
+      }
+      state.sandbox.activeRole = targetRole;
       saveSandbox(state.sandbox);
       if (!fromPopover) {
         state.showAccountMenu = false;
@@ -511,6 +539,17 @@ function bindEvents() {
       state.mpesaModal.open = false;
       state.mpesaModal.error = null;
       if (nextRole && state.sandbox?.actors?.[nextRole]) {
+        if (state.multiplayer?.roomCode) {
+          const seat = state.multiplayer.seats?.[nextRole];
+          if (seat && nextRole !== state.multiplayer.ownedRole) {
+            state.notice = `${nextRole} is locked by ${seat.name}.`;
+            render();
+            return;
+          }
+          state.showAccountMenu = false;
+          handleClaimRoomRole(nextRole);
+          return;
+        }
         state.sandbox.activeRole = nextRole;
         saveSandbox(state.sandbox);
         state.showAccountMenu = false;

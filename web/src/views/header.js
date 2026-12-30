@@ -1,6 +1,7 @@
 import { CONFIG, contractExplorerUrl, shortAddr } from '../config.js';
 import { formatTusdc } from '../soroban.js';
 import { SANDBOX_ROLES } from '../wallet.js';
+import { getClientId } from '../serverClient.js';
 import { cleanLabel, escapeHtml, friendlyStatus, state } from '../state.js';
 
 export function renderHeader(activeSigner) {
@@ -87,11 +88,26 @@ function renderAccountPopover(activeSigner) {
         </button>
       `;
     } else {
+      const inRoom = Boolean(state.multiplayer?.roomCode);
+      const myClientId = getClientId();
       const rolesHtml = SANDBOX_ROLES.map((r) => {
+        const seat = inRoom ? state.multiplayer?.seats?.[r.id] : null;
+        const isLockedByOther = Boolean(
+          inRoom && seat && !(seat.clientId === myClientId && state.multiplayer?.ownedRole === r.id)
+        );
         const active = state.sandbox.activeRole === r.id ? 'is-active' : '';
+        const lockedClass = isLockedByOther ? 'is-locked' : '';
+        const label = isLockedByOther ? `🔒 ${r.label}` : r.label;
+        const title = isLockedByOther ? `Locked by ${seat.name}` : r.label;
         return `
-          <button type="button" class="pop-role-btn ${active}" data-switch-role="${r.id}" ${busy ? 'disabled' : ''}>
-            ${escapeHtml(r.label)}
+          <button
+            type="button"
+            class="pop-role-btn ${active} ${lockedClass}"
+            data-switch-role="${r.id}"
+            title="${escapeHtml(title)}"
+            ${busy || isLockedByOther ? 'disabled' : ''}
+          >
+            ${escapeHtml(label)}
           </button>
         `;
       }).join('');

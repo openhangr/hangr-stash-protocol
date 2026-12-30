@@ -64,11 +64,14 @@ import {
 import {
   checkServerHealth,
   claimServerRoomRole,
+  clearRoomTokens,
   connectLiveSync,
   createServerRoom,
   disconnectLiveSync,
   fetchServerRoom,
   getClientId,
+  getRoomClaimToken,
+  getRoomHostToken,
   getSavedDisplayName,
   isServerConnected,
   publishStashUpdate,
@@ -76,6 +79,7 @@ import {
   requestServerMpesaB2c,
   requestServerMpesaStk,
   saveDisplayName,
+  saveRoomClaimToken,
 } from './serverClient.js';
 import {
   MINT_AMOUNT_STROOPS,
@@ -1521,6 +1525,18 @@ function startLiveSyncForCurrentContext() {
     onRoomUpdated(payload) {
       if (!state.multiplayer.roomCode || payload?.code !== state.multiplayer.roomCode) return;
       state.multiplayer.seats = payload.seats || {};
+      const owned = state.multiplayer.ownedRole;
+      const myId = getClientId();
+      if (owned && state.multiplayer.seats?.[owned]?.clientId !== myId) {
+        state.multiplayer.ownedRole = null;
+        saveRoomClaimToken(state.multiplayer.roomCode, null);
+        if (state.sandbox?.actors?.[owned]?.secret) {
+          delete state.sandbox.actors[owned].secret;
+          saveSandbox(state.sandbox);
+        }
+        state.activeBalance = null;
+        state.notice = 'Your role seat was released. Open Multi-User to claim an open role.';
+      }
       if (payload.stashId && state.stash && Number(payload.stashId) !== Number(state.stash.id) && !state.busyLabel) {
         loadStashData(Number(payload.stashId));
       }
@@ -1582,18 +1598,27 @@ export async function handleCreateRoom(displayName) {
       throw new Error('Could not initialize Testnet accounts for this room.');
     }
     const preferredRole = state.sandbox.activeRole || 'buyer1';
-    const room = await createServerRoom({
+    const created = await createServerRoom({
       actors: state.sandbox.actors,
       stashId: state.stash?.id || state.selectedStashId || 1,
       displayName: cleanName,
       preferredRole,
     });
-    state.multiplayer.roomCode = room.code;
-    state.multiplayer.seats = room.seats || {};
+    const activeRole = created.claimedRole || preferredRole;
+    state.sandbox = {
+      activeRole,
+      actors: created.room.actors,
+      roomCode: created.room.code,
+    };
+    saveSandbox(state.sandbox);
+    state.multiplayer.roomCode = created.room.code;
+    state.multiplayer.seats = created.room.seats || {};
+    state.multiplayer.isHost = Boolean(created.hostToken || getRoomHostToken(created.room.code));
+    state.multiplayer.ownedRole = activeRole;
     state.multiplayer.serverConnected = true;
-    setRoomUrlParam(room.code);
+    setRoomUrlParam(created.room.code);
     startLiveSyncForCurrentContext();
-    state.notice = `Multiplayer Room ${room.code} is live! Share the invite link so other devices can claim roles.`;
+    state.notice = `Multiplayer Room ${created.room.code} is live! Share the invite link — each role locks to whoever claims it.`;
   } catch (err) {
     state.multiplayer.error = err.message || String(err);
   } finally {
@@ -1622,44 +1647,49 @@ export async function handleJoinRoom(rawCode, displayName, { silent = false } = 
   try {
     const room = await fetchServerRoom(code);
     const clientId = getClientId();
+    const hasToken = Boolean(getRoomClaimToken(room.code));
     // Pick the first unclaimed role in practical order: buyer1 -> buyer2 -> buyer3 -> rider -> supplier -> distributor
     const claimOrder = ['buyer1', 'buyer2', 'buyer3', 'rider', 'supplier', 'distributor'];
-    const existingSeatRole = Object.entries(room.seats || {}).find(
-      ([, seat]) => seat?.clientId === clientId
-    )?.[0];
-    const freeRole =
-      existingSeatRole ||
-      claimOrder.find((r) => !room.seats?.[r]) ||
-      'buyer2';
+    const existingSeatRole = hasToken
+      ? Object.entries(room.seats || {}).find(([, seat]) => seat?.clientId === clientId)?.[0]
+      : null;
+    const freeRole = existingSeatRole || claimOrder.find((r) => !room.seats?.[r]);
+
+    if (!freeRole) {
+      throw new Error(
+        `All 6 roles in Room ${room.code} are currently locked by other participants. Wait for a seat to open or ask the room host to unlock one.`
+      );
+    }
 
     const claimed = await claimServerRoomRole(room.code, {
       roleId: freeRole,
       displayName: cleanName,
-      force: !room.seats?.[freeRole] ? false : Boolean(existingSeatRole),
     });
 
     state.walletMode = 'sandbox';
     state.sandbox = {
-      activeRole: freeRole,
-      actors: claimed.actors,
-      roomCode: claimed.code,
+      activeRole: claimed.claimedRole || freeRole,
+      actors: claimed.room.actors,
+      roomCode: claimed.room.code,
     };
     saveSandbox(state.sandbox);
-    state.createForm.supplier = claimed.actors.supplier.publicKey;
-    state.createForm.rider = claimed.actors.rider.publicKey;
-    state.createForm.distributor = claimed.actors.distributor.publicKey;
-    state.multiplayer.roomCode = claimed.code;
-    state.multiplayer.seats = claimed.seats || {};
+    state.createForm.supplier = claimed.room.actors.supplier.publicKey;
+    state.createForm.rider = claimed.room.actors.rider.publicKey;
+    state.createForm.distributor = claimed.room.actors.distributor.publicKey;
+    state.multiplayer.roomCode = claimed.room.code;
+    state.multiplayer.seats = claimed.room.seats || {};
+    state.multiplayer.isHost = Boolean(getRoomHostToken(claimed.room.code));
+    state.multiplayer.ownedRole = claimed.claimedRole || freeRole;
     state.multiplayer.serverConnected = true;
-    state.multiplayer.joinCodeInput = claimed.code;
-    setRoomUrlParam(claimed.code);
+    state.multiplayer.joinCodeInput = claimed.room.code;
+    setRoomUrlParam(claimed.room.code);
     startLiveSyncForCurrentContext();
 
     if (!silent) {
-      state.notice = `Joined Room ${claimed.code} as ${SANDBOX_ROLES.find((r) => r.id === freeRole)?.label || freeRole}.`;
+      state.notice = `Joined Room ${claimed.room.code} as ${SANDBOX_ROLES.find((r) => r.id === freeRole)?.label || freeRole} (locked to your session).`;
     }
     await Promise.all([
-      loadStashData(claimed.stashId || state.selectedStashId || 1),
+      loadStashData(claimed.room.stashId || state.selectedStashId || 1),
       refreshActiveBalance(),
     ]);
   } catch (err) {
@@ -1670,7 +1700,7 @@ export async function handleJoinRoom(rawCode, displayName, { silent = false } = 
   }
 }
 
-export async function handleClaimRoomRole(roleId, force = false) {
+export async function handleClaimRoomRole(roleId) {
   const code = state.multiplayer.roomCode;
   if (!code || !roleId) return;
   const cleanName = state.multiplayer.displayName || getSavedDisplayName() || 'Player';
@@ -1679,18 +1709,43 @@ export async function handleClaimRoomRole(roleId, force = false) {
   requestRender();
 
   try {
-    const room = await claimServerRoomRole(code, {
+    const claimed = await claimServerRoomRole(code, {
       roleId,
       displayName: cleanName,
-      force,
     });
-    state.multiplayer.seats = room.seats || {};
-    if (state.sandbox) {
-      state.sandbox.activeRole = roleId;
-      saveSandbox(state.sandbox);
-    }
+    state.multiplayer.seats = claimed.room.seats || {};
+    state.multiplayer.ownedRole = claimed.claimedRole || roleId;
+    state.sandbox = {
+      activeRole: claimed.claimedRole || roleId,
+      actors: claimed.room.actors,
+      roomCode: claimed.room.code,
+    };
+    saveSandbox(state.sandbox);
     state.activeBalance = null;
     await refreshActiveBalance();
+  } catch (err) {
+    state.multiplayer.error = err.message || String(err);
+    state.notice = err.message || String(err);
+  } finally {
+    state.multiplayer.busy = false;
+    requestRender();
+  }
+}
+
+export async function handleHostUnlockSeat(roleId) {
+  const code = state.multiplayer.roomCode;
+  if (!code || !roleId || !state.multiplayer.isHost) return;
+  state.multiplayer.error = null;
+  state.multiplayer.busy = true;
+  requestRender();
+
+  try {
+    const res = await releaseServerRoomRole(code, { roleId, asHost: true });
+    if (res?.room) {
+      state.multiplayer.seats = res.room.seats || {};
+    }
+    const label = SANDBOX_ROLES.find((r) => r.id === roleId)?.label || roleId;
+    state.notice = `Unlocked ${label} seat in Room ${code}.`;
   } catch (err) {
     state.multiplayer.error = err.message || String(err);
   } finally {
@@ -1707,9 +1762,12 @@ export async function handleLeaveRoom() {
     } catch {
       // ignore
     }
+    clearRoomTokens(code);
   }
   state.multiplayer.roomCode = null;
   state.multiplayer.seats = {};
+  state.multiplayer.isHost = false;
+  state.multiplayer.ownedRole = null;
   state.multiplayer.modalOpen = false;
   setRoomUrlParam(null);
   if (isServerConnected()) {

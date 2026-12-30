@@ -3,6 +3,53 @@
 
 const CLIENT_ID_KEY = 'hangr_stash_client_id_v1';
 const DISPLAY_NAME_KEY = 'hangr_stash_display_name_v1';
+const CLAIM_TOKEN_PREFIX = 'hangr_stash_claim_token_v1_';
+const HOST_TOKEN_PREFIX = 'hangr_stash_host_token_v1_';
+
+function normCode(code) {
+  return String(code || '').trim().toUpperCase();
+}
+
+export function getRoomClaimToken(code) {
+  try {
+    return sessionStorage.getItem(`${CLAIM_TOKEN_PREFIX}${normCode(code)}`) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoomClaimToken(code, token) {
+  try {
+    const key = `${CLAIM_TOKEN_PREFIX}${normCode(code)}`;
+    if (token) sessionStorage.setItem(key, token);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+export function getRoomHostToken(code) {
+  try {
+    return sessionStorage.getItem(`${HOST_TOKEN_PREFIX}${normCode(code)}`) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoomHostToken(code, token) {
+  try {
+    const key = `${HOST_TOKEN_PREFIX}${normCode(code)}`;
+    if (token) sessionStorage.setItem(key, token);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+export function clearRoomTokens(code) {
+  saveRoomClaimToken(code, null);
+  saveRoomHostToken(code, null);
+}
 
 let serverAvailable = false;
 let serverSponsorPublicKey = null;
@@ -144,7 +191,11 @@ export async function createServerRoom({ actors, stashId, displayName, preferred
       preferredRole,
     }),
   });
-  return data.room;
+  if (data.room?.code) {
+    if (data.hostToken) saveRoomHostToken(data.room.code, data.hostToken);
+    if (data.claimToken) saveRoomClaimToken(data.room.code, data.claimToken);
+  }
+  return data;
 }
 
 export async function fetchServerRoom(code) {
@@ -152,23 +203,34 @@ export async function fetchServerRoom(code) {
   return data.room;
 }
 
-export async function claimServerRoomRole(code, { roleId, displayName, force = false }) {
+export async function claimServerRoomRole(code, { roleId, displayName }) {
   const data = await apiJson(`/api/rooms/${encodeURIComponent(code)}/claim`, {
     method: 'POST',
     body: JSON.stringify({
       roleId,
       clientId: getClientId(),
       displayName: displayName || getSavedDisplayName() || 'Player',
-      force,
+      claimToken: getRoomClaimToken(code),
     }),
   });
-  return data.room;
+  if (data.room?.code && data.claimToken) {
+    saveRoomClaimToken(data.room.code, data.claimToken);
+  }
+  return data;
 }
 
-export async function releaseServerRoomRole(code) {
+export async function releaseServerRoomRole(code, { roleId = null, asHost = false } = {}) {
+  const body = {
+    clientId: getClientId(),
+    claimToken: getRoomClaimToken(code),
+  };
+  if (roleId) body.roleId = roleId;
+  if (asHost) {
+    body.hostToken = getRoomHostToken(code);
+  }
   return apiJson(`/api/rooms/${encodeURIComponent(code)}/release`, {
     method: 'POST',
-    body: JSON.stringify({ clientId: getClientId() }),
+    body: JSON.stringify(body),
   });
 }
 

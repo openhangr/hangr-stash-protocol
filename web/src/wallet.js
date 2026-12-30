@@ -26,7 +26,9 @@ export function loadSandbox() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed?.actors?.supplier?.secret) return null;
+    if (!parsed?.actors?.supplier?.publicKey) return null;
+    const hasAnySecret = Object.values(parsed.actors).some((a) => typeof a?.secret === 'string' && a.secret.length > 0);
+    if (!hasAnySecret && !parsed.roomCode) return null;
     return parsed;
   } catch {
     return null;
@@ -87,7 +89,7 @@ export async function setupSandboxActors(onProgress) {
 
 export function getSandboxSigner(sandbox, roleId) {
   const actor = sandbox?.actors?.[roleId];
-  if (!actor) return null;
+  if (!actor || !actor.secret) return null;
   const kp = Keypair.fromSecret(actor.secret);
   return {
     publicKey: actor.publicKey,

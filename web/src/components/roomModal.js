@@ -66,30 +66,48 @@ export function renderRoomModal() {
                 </div>
 
                 <div class="room-seats-section">
-                  <div class="room-k" style="margin-bottom:6px;">CLAIM A ROLE SEAT</div>
+                  <div class="room-k" style="margin-bottom:6px;">
+                    CLAIM A ROLE SEAT ${mp.isHost ? '· HOST CONTROLS ACTIVE' : '· LOCKED PER SESSION'}
+                  </div>
                   <div class="room-seats-grid">
                     ${SANDBOX_ROLES.map((r) => {
                       const seat = mp.seats?.[r.id];
-                      const isMine = seat?.clientId === myClientId;
+                      const isMine = seat?.clientId === myClientId && mp.ownedRole === r.id;
                       const isTaken = Boolean(seat && !isMine);
                       const statusLabel = isMine
-                        ? `You (${seat.name})`
+                        ? `You · Locked (${seat.name})`
                         : isTaken
-                          ? `Taken · ${seat.name}`
+                          ? `🔒 ${seat.name}`
                           : 'Open';
                       return `
-                        <button
-                          type="button"
-                          class="room-seat-btn ${isMine ? 'is-mine' : isTaken ? 'is-taken' : ''}"
-                          data-claim-room-role="${r.id}"
-                          data-claim-room-force="${isTaken ? '1' : '0'}"
-                          ${mp.busy ? 'disabled' : ''}
-                        >
-                          <span class="room-seat-role">${escapeHtml(r.label)}</span>
-                          <span class="room-seat-status">${escapeHtml(statusLabel)}</span>
-                        </button>
+                        <div class="room-seat-cell">
+                          <button
+                            type="button"
+                            class="room-seat-btn ${isMine ? 'is-mine' : isTaken ? 'is-taken' : ''}"
+                            data-claim-room-role="${r.id}"
+                            ${mp.busy || isTaken ? 'disabled' : ''}
+                            title="${isTaken ? `Locked by ${escapeHtml(seat.name)}` : `Claim ${escapeHtml(r.label)}`}"
+                          >
+                            <span class="room-seat-role">${escapeHtml(r.label)}</span>
+                            <span class="room-seat-status">${escapeHtml(statusLabel)}</span>
+                          </button>
+                          ${
+                            mp.isHost && isTaken
+                              ? `<button
+                                  type="button"
+                                  class="room-unlock-btn"
+                                  data-host-unlock-role="${r.id}"
+                                  ${mp.busy ? 'disabled' : ''}
+                                  title="Release ${escapeHtml(seat.name)}'s seat"
+                                >Unlock</button>`
+                              : ''
+                          }
+                        </div>
                       `;
                     }).join('')}
+                  </div>
+                  <div class="room-lock-note">
+                    Each seat's signing key is delivered only to its claimant. Disconnected seats auto-release after ~2.5 min${mp.isHost ? ', or unlock any seat above as host.' : '.'}
                   </div>
                 </div>
 

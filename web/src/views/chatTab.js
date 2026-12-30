@@ -26,6 +26,31 @@ import {
   state,
 } from '../state.js';
 
+function getLockedSeatOwner(roleId) {
+  if (!roleId || !state.multiplayer?.roomCode) return null;
+  const seat = state.multiplayer.seats?.[roleId];
+  if (!seat) return null;
+  if (state.multiplayer.ownedRole === roleId) return null;
+  return seat.name || 'Another player';
+}
+
+function renderRoleActionBtn(
+  roleId,
+  label,
+  { primary = false, busy = false, roleLabel = null, showSwitchSeat = false } = {}
+) {
+  const lockedBy = getLockedSeatOwner(roleId);
+  if (lockedBy) {
+    const displayRole = roleLabel || state.sandbox?.actors?.[roleId]?.label || roleId;
+    const waitBadge = `<span class="hc-tag is-amber" title="Locked by ${escapeHtml(lockedBy)}">🔒 Waiting on ${escapeHtml(displayRole)} (${escapeHtml(lockedBy)})</span>`;
+    if (showSwitchSeat) {
+      return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">${waitBadge}<button type="button" class="hc-btn" data-open-room-modal="1" ${busy ? 'disabled' : ''}>Switch Seat</button></div>`;
+    }
+    return waitBadge;
+  }
+  return `<button type="button" class="hc-btn ${primary ? 'hc-btn-primary' : ''}" data-switch-role="${escapeHtml(roleId)}" ${busy ? 'disabled' : ''}>${escapeHtml(label)}</button>`;
+}
+
 function renderOversightStream(ctx) {
   const {
     stash,
@@ -149,7 +174,7 @@ function renderOversightStream(ctx) {
         if (b.savings_claimed) {
           ctrl = `<span class="hc-tag is-live">claimed ✓</span>`;
         } else if (roleId) {
-          ctrl = `<button type="button" class="hc-btn" data-switch-role="${roleId}" ${busy ? 'disabled' : ''}>Switch to ${escapeHtml(name)}</button>`;
+          ctrl = renderRoleActionBtn(roleId, `Switch to ${name}`, { busy, roleLabel: name });
         } else {
           ctrl = `<span class="hc-tag">claimable</span>`;
         }
@@ -193,9 +218,12 @@ function renderOversightStream(ctx) {
       if (windowOpen && riderRoleId) {
         originActions = `
           <div class="hc-actions">
-            <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${riderRoleId}" ${busy ? 'disabled' : ''}>
-              Switch to ${escapeHtml(riderName)} to Confirm Pickup
-            </button>
+            ${renderRoleActionBtn(riderRoleId, `Switch to ${riderName} to Confirm Pickup`, {
+              primary: true,
+              busy,
+              roleLabel: riderName,
+              showSwitchSeat: true,
+            })}
           </div>
         `;
       }
@@ -235,7 +263,7 @@ function renderOversightStream(ctx) {
           ctrl = `<span class="hc-tag">awaiting pickup</span>`;
         } else if (windowOpen) {
           const wBtn = buyerRoleId
-            ? `<button type="button" class="hc-btn" data-switch-role="${buyerRoleId}" ${busy ? 'disabled' : ''}>${escapeHtml(name)}</button>`
+            ? renderRoleActionBtn(buyerRoleId, name, { busy, roleLabel: name })
             : `<span class="hc-tag">awaiting buyer</span>`;
           const pBtn =
             hasPasskey && storedPasskey && webAuthnOk
@@ -298,7 +326,7 @@ function renderOversightStream(ctx) {
         } else if (bd.total === 0n) {
           ctrl = `<span class="hc-tag">delivered</span>`;
         } else if (roleId) {
-          ctrl = `<button type="button" class="hc-btn" data-switch-role="${roleId}" ${busy ? 'disabled' : ''}>Switch to ${escapeHtml(name)}</button>`;
+          ctrl = renderRoleActionBtn(roleId, `Switch to ${name}`, { busy, roleLabel: name });
         } else {
           ctrl = `<span class="hc-tag">refundable</span>`;
         }
@@ -468,7 +496,7 @@ function renderRiderStream(ctx) {
           } else if (windowOpen && hasHandoverHash) {
             const buyerRoleId = findSandboxRoleIdForAddress(b.buyer);
             ctrl = buyerRoleId
-              ? `<button type="button" class="hc-btn" data-switch-role="${escapeHtml(buyerRoleId)}" ${busy ? 'disabled' : ''}>Read Code →</button>`
+              ? renderRoleActionBtn(buyerRoleId, 'Read Code →', { busy, roleLabel: name })
               : `<span class="hc-tag is-amber">scan / PIN</span>`;
             handoverFormHtml = `
               <form class="hc-handover-form" data-claim-handover-form data-claim-handover-buyer="${escapeHtml(b.buyer)}">
@@ -1153,7 +1181,16 @@ function renderComposer(stash, activeSigner) {
           <div style="display:flex;gap:6px;">
             ${
               nextBuyerRole && !isFull && !pastDeadline
-                ? `<button type="button" class="hc-btn hc-btn-primary" data-switch-role="${nextBuyerRole}" ${busy ? 'disabled' : ''}>Next: ${escapeHtml(state.sandbox.actors[nextBuyerRole].label)} →</button>`
+                ? renderRoleActionBtn(
+                    nextBuyerRole,
+                    `Next: ${state.sandbox.actors[nextBuyerRole].label} →`,
+                    {
+                      primary: true,
+                      busy,
+                      roleLabel: state.sandbox.actors[nextBuyerRole].label,
+                      showSwitchSeat: true,
+                    }
+                  )
                 : ''
             }
             ${
@@ -1197,9 +1234,12 @@ function renderComposer(stash, activeSigner) {
             <span style="font-size:12px;color:var(--fp-muted);">
               Step 3 · Stash locked! Send Rider to collect packages
             </span>
-            <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${riderRoleId}" ${busy ? 'disabled' : ''}>
-              Next: Rider →
-            </button>
+            ${renderRoleActionBtn(riderRoleId, 'Next: Rider →', {
+              primary: true,
+              busy,
+              roleLabel: 'Rider',
+              showSwitchSeat: true,
+            })}
           </div>
         </div>
       `;
@@ -1231,9 +1271,12 @@ function renderComposer(stash, activeSigner) {
                     <button type="button" class="hc-btn" data-copy-handover-code="${escapeHtml(storedHandover.secret)}" ${busy ? 'disabled' : ''}>
                       Copy Code
                     </button>
-                    <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${escapeHtml(riderRoleId)}" ${busy ? 'disabled' : ''}>
-                      Back to Rider →
-                    </button>
+                    ${renderRoleActionBtn(riderRoleId, 'Back to Rider →', {
+                      primary: true,
+                      busy,
+                      roleLabel: 'Rider',
+                      showSwitchSeat: true,
+                    })}
                   </div>
                 </div>
               </div>
@@ -1301,17 +1344,20 @@ function renderComposer(stash, activeSigner) {
             ? `Step 4 · Get ${escapeHtml(nextName)}&apos;s code, then paste above (${settledCount}/${totalBuyers} done)`
             : `Step 4 · Read ${escapeHtml(nextName)}&apos;s handover code for Rider (${settledCount}/${totalBuyers} done)`;
         const btnLabel = isSavingsOnly
-          ? `Next: ${escapeHtml(nextName)} →`
-          : `Get ${escapeHtml(nextName)}&apos;s Code →`;
+          ? `Next: ${nextName} →`
+          : `Get ${nextName}'s Code →`;
         return `
           <div class="hc-composer">
             <div class="hc-compose-row" style="justify-content:space-between;">
               <span style="font-size:12px;color:var(--fp-muted);">
                 ${promptText}
               </span>
-              <button type="button" class="hc-btn hc-btn-primary" data-switch-role="${nextRoleId}" ${busy ? 'disabled' : ''}>
-                ${btnLabel}
-              </button>
+              ${renderRoleActionBtn(nextRoleId, btnLabel, {
+                primary: true,
+                busy,
+                roleLabel: nextName,
+                showSwitchSeat: true,
+              })}
             </div>
           </div>
         `;
