@@ -92,7 +92,10 @@ export function getServerSponsorPublicKey() {
   return serverSponsorPublicKey;
 }
 
+const ENV_API_BASE = (import.meta.env?.VITE_API_BASE || '').trim().replace(/\/+$/, '');
+
 function getApiBase() {
+  if (ENV_API_BASE) return ENV_API_BASE;
   try {
     const p = window.location.pathname || '/';
     const dir = p.endsWith('/') ? p : p.slice(0, p.lastIndexOf('/') + 1);
