@@ -329,11 +329,10 @@ impl StashContract {
         Ok(StashStatus::Locked)
     }
 
-    /// 4. Claim excess delivery deposit (`delivery_deposit - actual_delivery_fee`)
-    /// immediately after the Stash is locked (O(1)).
+    /// 4. Permissionlessly claim excess delivery deposit (`delivery_deposit - actual_delivery_fee`)
+    /// for a buyer after the Stash is locked (O(1)). Funds are always transferred strictly
+    /// to `buyer`, so any caller (buyer, rider, relayer, or sponsor) can trigger settlement.
     pub fn claim_savings(env: Env, stash_id: u64, buyer: Address) -> Result<i128, StashError> {
-        buyer.require_auth();
-
         let stash = load_stash(&env, stash_id)?;
         match stash.status {
             StashStatus::Locked | StashStatus::Completed | StashStatus::PartiallySettled => {}
@@ -806,8 +805,9 @@ impl StashContract {
 
 /// Marks a buyer leg as released in O(1), completes the Stash when
 /// `released_count == buyer_count`, persists state, and atomically transfers
-/// `goods_amount` to `supplier` and `actual_delivery_fee` split between `rider`
-/// and `distributor` (checks-effects-interactions).
+/// `goods_amount` to `supplier`, `actual_delivery_fee` split between `rider`
+/// and `distributor`, and any unclaimed delivery savings (`delivery_deposit - actual_delivery_fee`)
+/// back to `leg.buyer` (checks-effects-interactions).
 fn settle_buyer_delivery_leg(
     env: &Env,
     stash: &mut StashAgreement,
@@ -825,8 +825,17 @@ fn settle_buyer_delivery_leg(
         .checked_sub(dist_share)
         .ok_or(StashError::MathOverflow)?;
 
+    let unclaimed_savings = if !leg.savings_claimed {
+        leg.delivery_deposit
+            .checked_sub(fee)
+            .ok_or(StashError::MathOverflow)?
+    } else {
+        0
+    };
+
     leg.actual_delivery_fee = fee;
     leg.delivery_released = true;
+    leg.savings_claimed = true;
     stash.released_count = stash
         .released_count
         .checked_add(1)
@@ -851,6 +860,15 @@ fn settle_buyer_delivery_leg(
     }
     if dist_share > 0 {
         token_client.transfer(&self_addr, &stash.distributor, &dist_share);
+    }
+    if unclaimed_savings > 0 {
+        token_client.transfer(&self_addr, &leg.buyer, &unclaimed_savings);
+        SavingsClaimed {
+            stash_id: stash.id,
+            buyer: leg.buyer.clone(),
+            excess_amount: unclaimed_savings,
+        }
+        .publish(env);
     }
 
     DeliverySettled {

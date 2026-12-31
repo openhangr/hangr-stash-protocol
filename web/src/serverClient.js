@@ -143,6 +143,14 @@ export async function checkServerHealth() {
 
 // ---- Shared CAP-33 Sponsor Relayer ----
 
+export async function signWithServerSponsor(xdr) {
+  const res = await apiJson('/api/sponsor/sign', {
+    method: 'POST',
+    body: JSON.stringify({ xdr }),
+  });
+  return res.signedXdr;
+}
+
 export async function getServerSponsorSigner() {
   const status = await apiJson('/api/sponsor/status');
   if (!status?.publicKey) {
@@ -154,13 +162,7 @@ export async function getServerSponsorSigner() {
     publicKey: status.publicKey,
     label: 'M-Pesa Ramp Sponsor (Server)',
     mode: 'server-sponsor',
-    async signXdr(xdr) {
-      const res = await apiJson('/api/sponsor/sign', {
-        method: 'POST',
-        body: JSON.stringify({ xdr }),
-      });
-      return res.signedXdr;
-    },
+    signXdr: signWithServerSponsor,
   };
 }
 

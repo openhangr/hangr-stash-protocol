@@ -400,10 +400,23 @@ export async function handleMintTusdc() {
  * (M-Pesa Ramp Sponsor or local Sandbox parent), enabling 0-XLM ephemeral accounts.
  * Returns null for Freighter parents so the user isn't prompted on every ephemeral tx.
  */
-function resolveFeeSponsorForEphemeral(ephemeralRecord) {
+async function resolveFeeSponsorForEphemeral(ephemeralRecord) {
   if (!ephemeralRecord) return null;
   if (ephemeralRecord.fundingSource === 'mpesa') {
-    return getRampSponsorSigner(null, ephemeralRecord.parentPublicKey);
+    let sponsorSigner = getRampSponsorSigner(null, ephemeralRecord.parentPublicKey);
+    if (!sponsorSigner && !isServerConnected()) {
+      const health = await checkServerHealth();
+      if (health?.ok) {
+        state.multiplayer.serverConnected = true;
+      }
+      sponsorSigner = getRampSponsorSigner(null, ephemeralRecord.parentPublicKey);
+    }
+    if (!sponsorSigner) {
+      throw new Error(
+        'M-Pesa Ramp Sponsor is unavailable. Check that the backend server is online and try again.'
+      );
+    }
+    return sponsorSigner;
   }
   if (state.walletMode === 'sandbox' && state.sandbox?.actors && ephemeralRecord.parentPublicKey) {
     for (const role of SANDBOX_ROLES) {
@@ -413,6 +426,14 @@ function resolveFeeSponsorForEphemeral(ephemeralRecord) {
     }
   }
   return null;
+}
+
+function formatAutoSweepNote(ephemeral, swept) {
+  if (!swept) return '';
+  if (ephemeral?.fundingSource === 'mpesa') {
+    return ` Ephemeral wallet closed & M-Pesa B2C payout dispatched to ${ephemeral.mpesaMaskedPhone || 'phone'}.`;
+  }
+  return ` Ephemeral wallet swept & merged back to your main wallet.`;
 }
 
 export async function handleCreateStashSubmit(formValues) {
@@ -771,7 +792,7 @@ async function sweepAndMergeEphemeral(ephemeralRecord) {
   if (!ephSigner) return null;
 
   const isMpesa = ephemeralRecord.fundingSource === 'mpesa';
-  const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeralRecord);
+  const feeSponsorSigner = await resolveFeeSponsorForEphemeral(ephemeralRecord);
   let sweepTx = null;
   let sweptTusdc = 0n;
   const bal = await getTokenBalance(ephemeralRecord.publicKey);
@@ -1242,7 +1263,7 @@ export async function handleClaimSavings(buyerAddress) {
   state.busyLabel = ephemeral ? 'Claiming savings (auto-signing)…' : 'Claiming savings…';
   requestRender();
   try {
-    const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeral);
+    const feeSponsorSigner = await resolveFeeSponsorForEphemeral(ephemeral);
     const res = await claimSavings(state.stash.id, buyerAddress, signer, { feeSponsorSigner });
     pushTxLog({
       action: `Claimed $${formatTusdc(res.refundedStroops)} savings`,
@@ -1265,9 +1286,7 @@ export async function handleClaimSavings(buyerAddress) {
     let sweepNote = '';
     if (ephemeral) {
       const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
-      if (swept) {
-        sweepNote = ` Ephemeral wallet swept & merged back to your main wallet.`;
-      }
+      sweepNote = formatAutoSweepNote(ephemeral, swept);
     }
     state.notice = `Refunded $${formatTusdc(res.refundedStroops)} TUSDC in delivery savings.${sweepNote}`;
     await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
@@ -1307,7 +1326,7 @@ export async function handleAttestBuyerDelivery(buyerAddress) {
     : 'Confirming delivery & releasing funds…';
   requestRender();
   try {
-    const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeral);
+    const feeSponsorSigner = await resolveFeeSponsorForEphemeral(ephemeral);
     const res = await attestBuyerDelivery(state.stash.id, buyerAddress, signer, { feeSponsorSigner });
     pushTxLog({
       action: `Confirmed delivery & released $${formatTusdc(res.releasedStroops)} (goods + freight, #${state.stash.id})`,
@@ -1330,9 +1349,7 @@ export async function handleAttestBuyerDelivery(buyerAddress) {
     let sweepNote = '';
     if (ephemeral) {
       const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
-      if (swept) {
-        sweepNote = ` Ephemeral wallet swept & merged back to your main wallet.`;
-      }
+      sweepNote = formatAutoSweepNote(ephemeral, swept);
     }
     state.notice = `Delivery confirmed & $${formatTusdc(res.releasedStroops)} TUSDC automatically released to Supplier, Rider & Distributor.${sweepNote}`;
     await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
@@ -1418,6 +1435,7 @@ export async function handleAttestBuyerDeliveryPasskey(buyerAddress) {
     );
     state.busyLabel = 'Verifying secp256r1 & releasing funds…';
     requestRender();
+    const feeSponsorSigner = await resolveFeeSponsorForEphemeral(ephemeral);
     const res = await attestBuyerDeliveryPasskey(
       {
         stashId: state.stash.id,
@@ -1427,7 +1445,8 @@ export async function handleAttestBuyerDeliveryPasskey(buyerAddress) {
         clientDataJson,
         signature64,
       },
-      signer
+      signer,
+      { feeSponsorSigner }
     );
     pushTxLog({
       action: `Passkey verified & released $${formatTusdc(res.releasedStroops)} (goods + freight, #${state.stash.id})`,
@@ -1450,9 +1469,7 @@ export async function handleAttestBuyerDeliveryPasskey(buyerAddress) {
     let sweepNote = '';
     if (ephemeral) {
       const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
-      if (swept) {
-        sweepNote = ` Ephemeral wallet swept & merged back to main wallet.`;
-      }
+      sweepNote = formatAutoSweepNote(ephemeral, swept);
     }
     state.notice = `Delivery verified via WebAuthn P-256 passkey & $${formatTusdc(res.releasedStroops)} TUSDC automatically released to Supplier, Rider & Distributor!${sweepNote}`;
     await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);
@@ -1495,7 +1512,7 @@ export async function handleClaimRefund(buyerAddress) {
   state.busyLabel = ephemeral ? 'Claiming refund (auto-signing)…' : 'Claiming refund…';
   requestRender();
   try {
-    const feeSponsorSigner = resolveFeeSponsorForEphemeral(ephemeral);
+    const feeSponsorSigner = await resolveFeeSponsorForEphemeral(ephemeral);
     const res = await claimRefund(state.stash.id, buyerAddress, signer, { feeSponsorSigner });
     pushTxLog({
       action: `Claimed $${formatTusdc(res.refundedStroops)} refund`,
@@ -1518,9 +1535,7 @@ export async function handleClaimRefund(buyerAddress) {
     let sweepNote = '';
     if (ephemeral) {
       const swept = await maybeAutoSweepEphemeral(state.stash.id, buyerAddress);
-      if (swept) {
-        sweepNote = ` Ephemeral wallet swept & merged back to your main wallet.`;
-      }
+      sweepNote = formatAutoSweepNote(ephemeral, swept);
     }
     state.notice = `Refunded $${formatTusdc(res.refundedStroops)} TUSDC.${sweepNote}`;
     await Promise.all([loadStashData(state.stash.id), refreshActiveBalance()]);

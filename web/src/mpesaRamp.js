@@ -5,6 +5,7 @@ import {
   getServerSponsorPublicKey,
   getServerSponsorSigner,
   isServerConnected,
+  signWithServerSponsor,
 } from './serverClient.js';
 
 const RAMP_SPONSOR_KEY = 'hangr_stash_mpesa_ramp_v1';
@@ -202,16 +203,7 @@ export function getRampSponsorSigner(sponsor = null, expectedPublicKey = null) {
       publicKey: serverPk,
       label: 'M-Pesa Ramp Sponsor (Server)',
       mode: 'server-sponsor',
-      async signXdr(xdr) {
-        const res = await fetch('/api/sponsor/sign', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ xdr }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Server sponsor signing failed.');
-        return data.signedXdr;
-      },
+      signXdr: signWithServerSponsor,
     };
   }
   const local = sponsor || loadRampSponsor();

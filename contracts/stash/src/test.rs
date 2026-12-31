@@ -1328,8 +1328,13 @@ fn test_grace_period_and_cutoff_invariants() {
         StashStatus::PartiallySettled
     );
 
-    // 5. b1 still claims their delivery savings (600 - 300 = 300), and cannot refund attested legs
-    assert_eq!(f.client.claim_savings(&stash_id, &b1), 300);
+    // 5. b1's delivery savings (600 - 300 = 300) were already auto-claimed on delivery settlement,
+    //    so a manual claim_savings fails with SavingsAlreadyClaimed, and b1 cannot refund attested legs.
+    assert!(f.client.get_buyer_leg(&stash_id, &b1).savings_claimed);
+    assert_eq!(
+        f.client.try_claim_savings(&stash_id, &b1),
+        Err(Ok(StashError::SavingsAlreadyClaimed))
+    );
     assert_eq!(
         f.client.try_claim_refund(&stash_id, &b1),
         Err(Ok(StashError::NothingToRefund))
@@ -1539,13 +1544,16 @@ fn test_handover_hashlock_claim_delivery_with_code() {
         Err(Ok(StashError::DeliveryAlreadyAttested))
     );
 
-    // Buyer 2 confirms via standard wallet -> stash completes
+    // Buyer 2 confirms via standard wallet -> stash completes (both buyers auto-claimed savings on delivery)
     f.client.attest_buyer_delivery(&stash_id, &buyer2);
     let final_stash = f.client.get_stash(&stash_id);
     assert_eq!(final_stash.status, StashStatus::Completed);
     assert_eq!(f.token.balance(&f.supplier), 1_500);
     assert_eq!(f.token.balance(&f.rider), 450);
     assert_eq!(f.token.balance(&f.distributor), 150);
+    assert_eq!(f.token.balance(&buyer1), 5_000 - 1_000 - 300);
+    assert_eq!(f.token.balance(&buyer2), 5_000 - 500 - 300);
+    assert_eq!(f.token.balance(&f.client.address), 0);
 }
 
 #[test]
@@ -1665,4 +1673,126 @@ fn test_emits_typed_protocol_events() {
     // Delivery emits DeliverySettled
     f.client.attest_buyer_delivery(&stash_id, &buyer1);
     assert!(!f.env.events().all().events().is_empty());
+}
+
+#[test]
+fn test_claim_savings_is_permissionless() {
+    let f = setup();
+    let stash_id = f.client.create_stash(
+        &StashScope::CrossWard,
+        &f.token_id,
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &f.supplier,
+        &f.rider,
+        &f.distributor,
+        &2_000,
+        &600, // 2 core buyers -> actual fee 300 each; deposits 600 and 450
+        &2,
+        &2_000,
+        &5_000,
+        &5_000,
+    );
+
+    let buyer1 = Address::generate(&f.env);
+    let buyer2 = Address::generate(&f.env);
+    f.token_admin.mint(&buyer1, &5_000);
+    f.token_admin.mint(&buyer2, &5_000);
+
+    f.client
+        .join_and_fund(&stash_id, &buyer1, &-1_292_100, &36_783_000, &1_000, &None, &None);
+    f.client
+        .join_and_fund(&stash_id, &buyer2, &-1_292_100, &36_783_000, &1_000, &None, &None);
+
+    // Clear all mocked auths: claim_savings must succeed with zero authorizations
+    f.env.mock_auths(&[]);
+    assert_eq!(f.client.claim_savings(&stash_id, &buyer1), 300);
+    assert!(f.env.auths().is_empty());
+    assert_eq!(f.token.balance(&buyer1), 5_000 - 1_000 - 300);
+    assert!(f.client.get_buyer_leg(&stash_id, &buyer1).savings_claimed);
+}
+
+#[test]
+fn test_delivery_settlement_autoclaims_unclaimed_savings() {
+    let f = setup();
+    let stash_id = f.client.create_stash(
+        &StashScope::CrossWard,
+        &f.token_id,
+        &nairobi_cbd_zone(),
+        &kilimani_zone(),
+        &f.supplier,
+        &f.rider,
+        &f.distributor,
+        &2_000,
+        &700, // 2 core (200 each) + 1 outer (300) = 700
+        &3,
+        &2_000,
+        &5_000,
+        &5_000,
+    );
+
+    let b1 = Address::generate(&f.env);
+    let b2 = Address::generate(&f.env);
+    let b3 = Address::generate(&f.env);
+    for b in [&b1, &b2, &b3] {
+        f.token_admin.mint(b, &5_000);
+    }
+
+    let secret3 = Bytes::from_slice(&f.env, b"hangr:v1:1:b3:AUTO-SAVE");
+    let hash3: BytesN<32> = f.env.crypto().sha256(&secret3).to_bytes();
+
+    // Deposits: b1=700 (savings 500), b2=525 (savings 325), b3=630 (savings 330)
+    f.client
+        .join_and_fund(&stash_id, &b1, &-1_289_100, &36_783_000, &1_000, &None, &None);
+    f.client
+        .join_and_fund(&stash_id, &b2, &-1_292_100, &36_788_000, &1_200, &None, &None);
+    f.client.join_and_fund(
+        &stash_id,
+        &b3,
+        &-1_278_100,
+        &36_783_000,
+        &800,
+        &None,
+        &Some(hash3),
+    );
+
+    // Only b1 manually claims savings before delivery; b2 and b3 do not.
+    assert_eq!(f.client.claim_savings(&stash_id, &b1), 500);
+    assert_eq!(f.token.balance(&b1), 5_000 - 1_000 - 200);
+    assert_eq!(f.token.balance(&b2), 5_000 - 1_200 - 525);
+    assert_eq!(f.token.balance(&b3), 5_000 - 800 - 630);
+
+    f.client.attest_origin_handover(&stash_id);
+
+    // b1 delivery settles without double-paying savings
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b1), 1_200);
+    assert_eq!(f.token.balance(&b1), 5_000 - 1_000 - 200);
+
+    // b2 delivery auto-claims 325 savings back to b2
+    assert_eq!(f.client.attest_buyer_delivery(&stash_id, &b2), 1_400);
+    assert_eq!(f.token.balance(&b2), 5_000 - 1_200 - 200);
+    assert!(f.client.get_buyer_leg(&stash_id, &b2).savings_claimed);
+    assert_eq!(
+        f.client.try_claim_savings(&stash_id, &b2),
+        Err(Ok(StashError::SavingsAlreadyClaimed))
+    );
+
+    // b3 delivery via rider handover code auto-claims 330 savings back to b3
+    assert_eq!(
+        f.client.claim_delivery_with_code(&stash_id, &b3, &secret3),
+        1_100
+    );
+    assert_eq!(f.token.balance(&b3), 5_000 - 800 - 300);
+    assert!(f.client.get_buyer_leg(&stash_id, &b3).savings_claimed);
+    assert_eq!(
+        f.client.try_claim_savings(&stash_id, &b3),
+        Err(Ok(StashError::SavingsAlreadyClaimed))
+    );
+
+    // All parties settled cleanly and contract balance is 0
+    assert_eq!(f.client.get_stash(&stash_id).status, StashStatus::Completed);
+    assert_eq!(f.token.balance(&f.supplier), 3_000);
+    assert_eq!(f.token.balance(&f.rider), 560);
+    assert_eq!(f.token.balance(&f.distributor), 140);
+    assert_eq!(f.token.balance(&f.client.address), 0);
 }

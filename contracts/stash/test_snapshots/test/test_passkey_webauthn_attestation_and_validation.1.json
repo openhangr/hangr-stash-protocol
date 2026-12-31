@@ -594,7 +594,7 @@
                       "symbol": "savings_claimed"
                     },
                     "val": {
-                      "bool": false
+                      "bool": true
                     }
                   }
                 ]
@@ -1271,7 +1271,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "1750"
+                      "i128": "1450"
                     }
                   },
                   {
@@ -1479,7 +1479,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "3400"
+                      "i128": "3700"
                     }
                   },
                   {

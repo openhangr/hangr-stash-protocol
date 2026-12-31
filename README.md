@@ -48,7 +48,7 @@ Instead of building another capital-heavy centralized logistics intermediary, **
 
 | Contract | Address | Details | Explorer |
 | --- | --- | --- | --- |
-| **`stash`** (O(1) Zero-Admin Escrow) | `CB5I3HGRV35CGWVX5EVEKM44VYSLOHCC6BG7PBZ2G5CMMEGTGEUCZSHH` | 16 exported functions · 38.7 KB WASM · Typed Events · TTL Extensions | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CB5I3HGRV35CGWVX5EVEKM44VYSLOHCC6BG7PBZ2G5CMMEGTGEUCZSHH) |
+| **`stash`** (O(1) Zero-Admin Escrow) | `CAFE2FIGG6BMCSPHIVOVOQM752MWXQXMFNUD64ZCROUEGX36KWFAIJXB` | 16 exported functions · 39.1 KB WASM · Typed Events · TTL Extensions | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CAFE2FIGG6BMCSPHIVOVOQM752MWXQXMFNUD64ZCROUEGX36KWFAIJXB) |
 | **`test_usdc`** (`TUSDC`, 6 decimals) | `CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC` | SEP-41 token with permissionless `mint` | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CCO77T4RJQTBRM2LJHWUJ5OA3C2YPTCWQM5STTFTZ5OGKLERD54YHWAC) |
 | **Circle Testnet `USDC` (SAC)** | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` | Official Stellar Asset Contract (7 decimals) — selectable at Stash creation | [Stellar Lab](https://lab.stellar.org/r/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA) |
 

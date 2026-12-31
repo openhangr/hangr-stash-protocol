@@ -198,7 +198,7 @@ function renderOversightStream(ctx) {
           <span class="hc-sender is-system">Soroban · Locked</span>
           <span class="hc-tag is-live">$${formatTusdc(totalSavings)} saved</span>
         </div>
-        <p class="hc-body">Final freight split locked. Over-deposits are refundable immediately.</p>
+        <p class="hc-body">Final freight split locked. Claim savings now or they auto-refund on delivery.</p>
         ${savingsRows ? `<div class="hc-sublist">${savingsRows}</div>` : ''}
       </div>
     `);

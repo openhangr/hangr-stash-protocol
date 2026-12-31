@@ -502,7 +502,7 @@
                       "symbol": "savings_claimed"
                     },
                     "val": {
-                      "bool": false
+                      "bool": true
                     }
                   }
                 ]

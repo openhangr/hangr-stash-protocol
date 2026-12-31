@@ -639,7 +639,8 @@ export async function getPasskeyChallenge(stashId, buyer, nonce) {
  */
 export async function attestBuyerDeliveryPasskey(
   { stashId, buyer, nonce, authenticatorData, clientDataJson, signature64 },
-  signer
+  signer,
+  options = {}
 ) {
   if (!signature64 || signature64.length !== 64) {
     throw new Error('Passkey signature must be exactly 64 bytes (low-s r || s).');
@@ -656,7 +657,8 @@ export async function attestBuyerDeliveryPasskey(
     CONFIG.stashContractId,
     'attest_buyer_delivery_passkey',
     args,
-    signer
+    signer,
+    options
   );
   return {
     ...res,

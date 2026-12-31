@@ -399,6 +399,9 @@
     [],
     [],
     [],
+    [],
+    [],
+    [],
     []
   ],
   "ledger": {
@@ -642,7 +645,7 @@
                       "symbol": "savings_claimed"
                     },
                     "val": {
-                      "bool": false
+                      "bool": true
                     }
                   }
                 ]
@@ -781,7 +784,7 @@
                       "symbol": "savings_claimed"
                     },
                     "val": {
-                      "bool": false
+                      "bool": true
                     }
                   }
                 ]
@@ -1326,7 +1329,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "450"
+                      "i128": "0"
                     }
                   },
                   {
@@ -1534,7 +1537,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "3400"
+                      "i128": "3700"
                     }
                   },
                   {
@@ -1586,7 +1589,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "4050"
+                      "i128": "4200"
                     }
                   },
                   {
