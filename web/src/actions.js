@@ -451,7 +451,19 @@ export async function handleCreateStashSubmit(formValues) {
     state.sandbox?.actors?.supplier?.publicKey &&
     formValues.supplier === state.sandbox.actors.supplier.publicKey
   ) {
-    signer = getSandboxSigner(state.sandbox, 'supplier');
+    let supplierSigner = getSandboxSigner(state.sandbox, 'supplier');
+    if (!supplierSigner) {
+      const backup = loadSoloSandboxBackup();
+      if (backup?.actors?.supplier?.publicKey === formValues.supplier) {
+        supplierSigner = getSandboxSigner(backup, 'supplier');
+      }
+    }
+    if (!supplierSigner) {
+      state.error = `create_stash requires the Supplier (${shortAddr(formValues.supplier)}) signing key. Switch to Supplier or leave the shared room to create a new Stash.`;
+      requestRender();
+      return;
+    }
+    signer = supplierSigner;
   } else if (formValues.supplier && formValues.supplier !== signer.publicKey) {
     state.error = `create_stash requires the Supplier (${shortAddr(formValues.supplier)}) to sign. Switch to Supplier or set Supplier to your active account (${shortAddr(signer.publicKey)}).`;
     requestRender();
